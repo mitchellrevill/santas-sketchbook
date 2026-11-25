@@ -45,6 +45,25 @@ test('Foundry voice and drawing use Azure deployment names and Entra authenticat
   assert.equal(requests.length, 2);
 });
 
+test('site passcode protects both the page and API and throttles failed attempts', async t => {
+  const server = createApp({ getConfig: () => config, sitePasscode: 'test-code' });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const basic = password => ({ Authorization: 'Basic ' + Buffer.from(`santa:${password}`).toString('base64') });
+  const challenge = await fetch(origin);
+  assert.equal(challenge.status, 401);
+  assert.match(challenge.headers.get('www-authenticate'), /^Basic /);
+  assert.equal((await fetch(origin + '/api/config')).status, 401);
+  assert.equal((await fetch(origin, { headers: basic('test-code') })).status, 200);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    assert.equal((await fetch(origin, { headers: basic('wrong') })).status, 401);
+  }
+  const limited = await fetch(origin + '/api/config', { headers: basic('test-code') });
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get('retry-after')) > 0);
+});
+
 test('hosted mode accepts only the configured HTTPS host and origin', async t => {
   const publicOrigin = 'https://sketchbook.example';
   const csrfToken = 'test-token';

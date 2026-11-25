@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readConfig } from './lib/config.mjs';
 import { AppError, createOpenAI } from './lib/openai.mjs';
 import { validateScene } from './lib/scene.mjs';
@@ -73,12 +73,17 @@ function validateCanvasContext(body, requireRevision = false) {
 }
 
 export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFactory = createCodex,
-  publicOrigin, csrfToken = randomBytes(32).toString('hex') } = {}) {
+  publicOrigin, csrfToken = randomBytes(32).toString('hex'), sitePasscode } = {}) {
   const hostedUrl = publicOrigin ? new URL(publicOrigin) : null;
   if (hostedUrl && (hostedUrl.protocol !== 'https:' || hostedUrl.origin !== publicOrigin)) {
     throw new Error('PUBLIC_ORIGIN must be an HTTPS origin without a trailing slash.');
   }
   const token = Buffer.from(csrfToken);
+  const digest = value => createHash('sha256').update(value).digest();
+  const siteCredential = sitePasscode ? digest(Buffer.from(`santa:${sitePasscode}`).toString('base64')) : null;
+  const loginWindow = 5 * 60_000;
+  const failedLoginLimit = 10;
+  let loginWindowEnds = 0, failedLogins = 0;
   let codex;
   const codexProvider = config => codex ||= codexFactory(config);
   let conversionBusy = false, drawingBusy = false, sessionBusy = false, visionBusy = false;
@@ -98,6 +103,21 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
       const host = request.headers.host;
       const allowedHosts = hostedUrl ? [hostedUrl.host] : [`localhost:${port}`, `127.0.0.1:${port}`];
       if (!allowedHosts.includes(host)) throw new AppError(403, 'Unexpected request host.');
+      if (siteCredential) {
+        const now = Date.now();
+        if (now >= loginWindowEnds) { loginWindowEnds = now + loginWindow; failedLogins = 0; }
+        if (failedLogins >= failedLoginLimit) {
+          response.setHeader('Retry-After', Math.ceil((loginWindowEnds - now) / 1000));
+          throw new AppError(429, 'Too many failed sign-in attempts. Try again shortly.');
+        }
+        const authorization = request.headers.authorization;
+        const supplied = /^Basic ([A-Za-z0-9+/]+={0,2})$/i.exec(authorization ?? '')?.[1];
+        if (!supplied || !timingSafeEqual(digest(supplied), siteCredential)) {
+          if (authorization) failedLogins++;
+          response.setHeader('WWW-Authenticate', 'Basic realm="Santa Sketchbook", charset="UTF-8"');
+          throw new AppError(401, 'Enter the sketchbook username and passcode.');
+        }
+      }
       const origin = hostedUrl?.origin ?? `http://${host}`;
       const pathname = new URL(request.url, origin).pathname;
       if (request.method === 'GET' && staticFiles.has(pathname)) {
@@ -189,7 +209,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!Number.isInteger(config.port) || config.port < 1024 || config.port > 65535) throw new Error('Invalid PORT.');
   const publicOrigin = process.env.PUBLIC_ORIGIN;
   const csrfToken = process.env.SKETCHBOOK_CSRF_TOKEN || undefined;
-  createApp({ publicOrigin, csrfToken }).listen(config.port, publicOrigin ? '0.0.0.0' : '127.0.0.1', () => {
+  const sitePasscode = process.env.SKETCHBOOK_SITE_PASSCODE;
+  if (publicOrigin && config.backend === 'foundry' && !sitePasscode) throw new Error('Hosted Foundry requires SKETCHBOOK_SITE_PASSCODE.');
+  createApp({ publicOrigin, csrfToken, sitePasscode }).listen(config.port, publicOrigin ? '0.0.0.0' : '127.0.0.1', () => {
     console.log(`Santa's Sketchbook: ${publicOrigin ?? `http://localhost:${config.port}`}`);
     if (config.backend === 'codex') console.log('Codex demo: helper and images use the existing ChatGPT login. Voice still uses the OpenAI API.');
     if (config.backend === 'foundry') console.log('Foundry mode: uses Azure CLI sign-in locally and managed identity in Azure.');

@@ -9,6 +9,8 @@ param existingAcrPullAssignmentName string = ''
 param imageDigest string = ''
 @secure()
 param csrfToken string = ''
+@secure()
+param sitePasscode string = ''
 param enableHostedFoundry bool = false
 param voiceModelName string = 'gpt-live-1'
 @description('Azure catalogue version. Empty skips the voice model deployment.')
@@ -31,6 +33,7 @@ module stack 'sketchbook.bicep' = {
     existingAcrPullAssignmentName: existingAcrPullAssignmentName
     imageDigest: imageDigest
     csrfToken: csrfToken
+    sitePasscode: sitePasscode
     enableHostedFoundry: enableHostedFoundry
     voiceModelName: voiceModelName
     voiceModelVersion: voiceModelVersion

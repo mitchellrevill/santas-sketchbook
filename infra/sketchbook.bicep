@@ -5,6 +5,8 @@ param existingAcrPullAssignmentName string
 param imageDigest string
 @secure()
 param csrfToken string
+@secure()
+param sitePasscode string
 param enableHostedFoundry bool
 param voiceModelName string
 param voiceModelVersion string
@@ -75,6 +77,9 @@ module foundry 'foundry.bicep' = {
 }
 
 var publicOrigin = 'https://${appName}.${environment.properties.defaultDomain}'
+var passcodeEnvironment = empty(sitePasscode) ? [] : [
+  { name: 'SKETCHBOOK_SITE_PASSCODE', secretRef: 'site-passcode' }
+]
 var foundryEnvironment = enableHostedFoundry ? [
   { name: 'AI_BACKEND', value: 'foundry' }
   { name: 'AZURE_CLIENT_ID', value: appIdentity.properties.clientId }
@@ -106,9 +111,11 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApp) {
       registries: [
         { server: registry.properties.loginServer, identity: appIdentity.id }
       ]
-      secrets: [
+      secrets: concat([
         { name: 'csrf-token', value: csrfToken }
-      ]
+      ], empty(sitePasscode) ? [] : [
+        { name: 'site-passcode', value: sitePasscode }
+      ])
     }
     template: {
       containers: [
@@ -122,7 +129,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApp) {
           env: concat([
             { name: 'PUBLIC_ORIGIN', value: publicOrigin }
             { name: 'SKETCHBOOK_CSRF_TOKEN', secretRef: 'csrf-token' }
-          ], foundryEnvironment)
+          ], passcodeEnvironment, foundryEnvironment)
         }
       ]
       scale: {

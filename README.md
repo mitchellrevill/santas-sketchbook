@@ -83,7 +83,7 @@ The API tests cover request boundaries, credentials, selected models, validated 
 
 The root Dockerfile packages the Node server and installs its runtime dependencies. The [Bicep template](infra/main.bicep) defines the UK South resources, including HTTPS ingress and private image pulls using a managed identity. It sets the public origin and reads the stable request token from a Container Apps secret. See the [infrastructure and local verification notes](infra/README.md) for the parameters and Foundry setup.
 
-The Consumption preview uses HTTP scaling with zero to one replica. It runs in drawing mode with no AI credentials. Add authenticated access and server-enforced usage controls before enabling a hosted AI provider.
+The Consumption preview uses HTTP scaling with zero to one replica. Its Foundry-backed release requires HTTPS Basic Auth and uses managed identity for voice and drawing delegation.
 
 ## Hosted Site and session recovery
 
