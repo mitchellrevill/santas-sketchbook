@@ -78,9 +78,15 @@ If Chromium is already installed, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to its fu
 
 The API tests cover request boundaries, credentials, selected models, validated helper actions and strokes, provider errors and concurrent requests. Browser tests cover the moving delegated cursor, cancellation and late results, duplicate events, one-step Undo, voice-triggered photo replacement, uploads/downloads, snowfall, controls beneath the orb on desktop/mobile and a simulated voice lifecycle. A Web Audio tone verifies the orb's response to sound and silence. The Personal account has passed model listing and a small live text request. Composition quality, voice behaviour and image enhancement still need live acceptance testing; mocked checks cannot establish those qualities.
 
+## Azure Container Apps preview
+
+The root Dockerfile packages the Node server without npm dependencies. Use external HTTPS ingress on port 3017 and set `PUBLIC_ORIGIN` to the app's HTTPS origin, without a trailing slash. Set `SKETCHBOOK_CSRF_TOKEN` from a Container Apps secret so a browser tab can keep its request token after the app scales to zero and wakes again.
+
+The Consumption preview uses HTTP scaling with zero to one replica. It runs in drawing mode with no AI credentials. Add authenticated access and server-enforced usage controls before enabling a hosted AI provider.
+
 ## Later Azure Foundry work
 
-`lib/openai.mjs` contains the OpenAI-specific adapter. A later Foundry version should replace that adapter with the verified Azure endpoints, authentication and available deployment names. This repository does not claim API compatibility with an unverified Foundry GPT-Live deployment. Public hosting also needs authentication, server-enforced usage controls, appropriate child privacy safeguards and real voice/content evaluation. No Azure resources or work items have been created.
+`lib/openai.mjs` contains the OpenAI-specific adapter. A later Foundry version should replace that adapter with the verified Azure endpoints, authentication and available deployment names. This repository does not claim API compatibility with an unverified Foundry GPT-Live deployment. Hosted AI also needs authentication, server-enforced usage controls, appropriate child privacy safeguards and real voice/content evaluation.
 
 ## Hosted Site and session recovery
 

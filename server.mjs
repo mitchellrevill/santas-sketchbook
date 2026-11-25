@@ -72,8 +72,13 @@ function validateCanvasContext(body, requireRevision = false) {
   }
 }
 
-export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFactory = createCodex } = {}) {
-  const token = randomBytes(32).toString('hex');
+export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFactory = createCodex,
+  publicOrigin, csrfToken = randomBytes(32).toString('hex') } = {}) {
+  const hostedUrl = publicOrigin ? new URL(publicOrigin) : null;
+  if (hostedUrl && (hostedUrl.protocol !== 'https:' || hostedUrl.origin !== publicOrigin)) {
+    throw new Error('PUBLIC_ORIGIN must be an HTTPS origin without a trailing slash.');
+  }
+  const token = Buffer.from(csrfToken);
   let codex;
   const codexProvider = config => codex ||= codexFactory(config);
   let conversionBusy = false, drawingBusy = false, sessionBusy = false, visionBusy = false;
@@ -90,8 +95,11 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
     };
     try {
       const port = server.address()?.port;
-      if (![ `localhost:${port}`, `127.0.0.1:${port}` ].includes(request.headers.host)) throw new AppError(403, 'Local access only.');
-      const pathname = new URL(request.url, `http://${request.headers.host}`).pathname;
+      const host = request.headers.host;
+      const allowedHosts = hostedUrl ? [hostedUrl.host] : [`localhost:${port}`, `127.0.0.1:${port}`];
+      if (!allowedHosts.includes(host)) throw new AppError(403, 'Unexpected request host.');
+      const origin = hostedUrl?.origin ?? `http://${host}`;
+      const pathname = new URL(request.url, origin).pathname;
       if (request.method === 'GET' && staticFiles.has(pathname)) {
         const [name, type] = staticFiles.get(pathname);
         const file = await readFile(new URL(name, publicRoot));
@@ -101,15 +109,15 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
         const config = getConfig();
         const demo = config.backend === 'codex';
         if (demo) await codexProvider(config).status();
-        json(200, { configured: demo || Boolean(config.apiKey), voiceConfigured: Boolean(config.apiKey), csrfToken: token,
+        json(200, { configured: demo || Boolean(config.apiKey), voiceConfigured: Boolean(config.apiKey), csrfToken,
           backend: demo ? 'codex' : 'openai', liveModel: config.liveModel,
           imageModel: demo ? 'Codex native image generation' : config.imageModel,
           drawingModel: config.drawingModel || 'gpt-6.1-terra' }); return;
       }
       if (request.method !== 'POST' || !['/api/session', '/api/convert', '/api/draw', '/api/assess', '/api/review'].includes(pathname)) throw new AppError(404, 'Not found.');
-      if (request.headers.origin !== `http://${request.headers.host}`) throw new AppError(403, 'Unexpected request origin.');
+      if (request.headers.origin !== origin) throw new AppError(403, 'Unexpected request origin.');
       const supplied = Buffer.from(request.headers['x-sketchbook-token'] || '');
-      if (supplied.length !== token.length || !timingSafeEqual(supplied, Buffer.from(token))) throw new AppError(403, 'Reload the page and try again.');
+      if (supplied.length !== token.length || !timingSafeEqual(supplied, token)) throw new AppError(403, 'Reload the page and try again.');
       const body = await readJson(request, pathname === '/api/session' ? 70_000 : pathname === '/api/review' ? 18_100_000 : 9_100_000);
       const config = getConfig();
       const provider = config.backend === 'codex' && pathname !== '/api/session'
@@ -175,8 +183,10 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = readConfig();
   if (!Number.isInteger(config.port) || config.port < 1024 || config.port > 65535) throw new Error('Invalid PORT.');
-  createApp().listen(config.port, '127.0.0.1', () => {
-    console.log(`Santa's Sketchbook: http://localhost:${config.port}`);
+  const publicOrigin = process.env.PUBLIC_ORIGIN;
+  const csrfToken = process.env.SKETCHBOOK_CSRF_TOKEN || undefined;
+  createApp({ publicOrigin, csrfToken }).listen(config.port, publicOrigin ? '0.0.0.0' : '127.0.0.1', () => {
+    console.log(`Santa's Sketchbook: ${publicOrigin ?? `http://localhost:${config.port}`}`);
     if (config.backend === 'codex') console.log('Codex demo: helper and images use the existing ChatGPT login. Voice still uses the OpenAI API.');
     console.log(config.apiKey ? 'OpenAI key configured; model access needs a live check.' : 'Drawing ready. Connect OpenAI using setup.ps1 to enable AI.');
   });

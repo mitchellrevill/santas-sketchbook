@@ -15,6 +15,30 @@ const drawPayload = { adultTest: true, image, conversation: 'You: Draw a little 
 const drawingPlan = { action: 'draw', message: 'A little man', strokes: [{ colour: '#353c3b', width: 4, points: [{ x: 500, y: 300 }, { x: 500, y: 450 }] }] };
 const helperResponse = plan => Response.json({ status: 'completed', output: [{ type: 'function_call', name: 'draw_on_canvas', arguments: JSON.stringify(plan) }] });
 
+test('hosted mode accepts only the configured HTTPS host and origin', async t => {
+  const publicOrigin = 'https://sketchbook.example';
+  const csrfToken = 'test-token';
+  const server = createApp({ publicOrigin, csrfToken, getConfig: () => config });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const local = `http://127.0.0.1:${server.address().port}`;
+  const send = (path, headers, method = 'GET') => new Promise((resolve, reject) => {
+    const request = httpRequest(local + path, { method, headers }, async response => {
+      const chunks = [];
+      for await (const chunk of response) chunks.push(chunk);
+      resolve({ status: response.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) });
+    });
+    request.on('error', reject);
+    request.end(method === 'POST' ? '{}' : undefined);
+  });
+  const host = 'sketchbook.example';
+  assert.equal((await send('/api/config', { Host: 'elsewhere.example', 'X-Forwarded-Host': host })).status, 403);
+  assert.equal((await send('/api/config', { Host: host })).body.csrfToken, csrfToken);
+  const headers = { Host: host, 'Content-Type': 'application/json', 'Content-Length': 2, 'X-Sketchbook-Token': csrfToken };
+  assert.equal((await send('/api/session', { ...headers, Origin: 'http://sketchbook.example' }, 'POST')).status, 403);
+  assert.equal((await send('/api/session', { ...headers, Origin: publicOrigin }, 'POST')).status, 400);
+});
+
 test('Codex demo routes drawing and images to Codex while voice retains the OpenAI API', async t => {
   const calls = [];
   let closed = false;
