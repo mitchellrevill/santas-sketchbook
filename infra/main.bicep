@@ -10,9 +10,9 @@ param imageDigest string = ''
 @secure()
 param csrfToken string = ''
 param enableHostedFoundry bool = false
-param voiceModelName string = 'gpt-live-1.1'
-@description('Set only after confirming this version in the Azure catalogue. Empty skips the voice model deployment.')
-param voiceModelVersion string = ''
+param voiceModelName string = 'gpt-live-1'
+@description('Azure catalogue version. Empty skips the voice model deployment.')
+param voiceModelVersion string = '2026-09-10'
 @minValue(1)
 param voiceCapacity int = 1
 

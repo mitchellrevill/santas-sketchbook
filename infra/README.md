@@ -4,7 +4,7 @@
 
 The Foundry module defines an Entra-only account and project in Sweden Central. GPT‑6.1 Terra is pinned to version `2026-10-26` on `DataZoneStandard` for drawing, assessment and review. `enableHostedFoundry` defaults to false, so the public app runs in drawing mode. For a later AI-enabled release, use an image built from this source and arrange authenticated access and usage controls.
 
-The Azure subscription catalogue lists `gpt-live-1` version `2026-09-10` on `GlobalStandard` in Sweden Central. Azure availability of the requested `gpt-live-1.1` is unverified. The template keeps that model name and skips voice provisioning until a supported version is supplied. Selecting `gpt-live-1` requires explicitly setting both the model name and version. [Microsoft model catalogue](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability)
+Voice uses `gpt-live-1` version `2026-09-10` on `GlobalStandard` in Sweden Central. Deploying the resource-group-scoped `foundry.bicep` provisions the Foundry account, project and models independently of the public app. [Microsoft model catalogue](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability)
 
 ## Local checks
 
@@ -27,7 +27,7 @@ Use Azure CLI sign-in with **Cognitive Services OpenAI User** on the Foundry acc
 AI_BACKEND=foundry
 AZURE_OPENAI_ENDPOINT=https://<foundry-account>.openai.azure.com
 AZURE_OPENAI_DRAWING_DEPLOYMENT=gpt-6.1-terra
-AZURE_OPENAI_LIVE_DEPLOYMENT=
+AZURE_OPENAI_LIVE_DEPLOYMENT=gpt-live-1
 ```
 
 Set `AZURE_OPENAI_LIVE_DEPLOYMENT` to the actual voice deployment name when available. Start the app and check that `/api/config` reports `foundry` and the expected voice state. Use a synthetic sketch and an adult voice to check microphone connection, a spoken reply, a delegated drawing request, Undo and Stop. Image conversion still requires the separate OpenAI image provider. [GPT-Live WebRTC API](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/gpt-live-webrtc) · [Azure Responses API](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses)

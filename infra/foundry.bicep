@@ -1,7 +1,7 @@
 param location string
 param appPrincipalId string = ''
-param voiceModelName string = 'gpt-live-1.1'
-param voiceModelVersion string = ''
+param voiceModelName string = 'gpt-live-1'
+param voiceModelVersion string = '2026-09-10'
 param voiceCapacity int = 1
 
 var accountName = 'ai-santas-sketchbook-${uniqueString(resourceGroup().id)}'
