@@ -88,6 +88,7 @@ var foundryEnvironment = enableHostedFoundry ? [
   { name: 'AZURE_OPENAI_ENDPOINT', value: foundry.outputs.azureOpenAIEndpoint }
   { name: 'AZURE_OPENAI_DRAWING_DEPLOYMENT', value: foundry.outputs.drawingDeployment }
   { name: 'AZURE_OPENAI_LIVE_DEPLOYMENT', value: foundry.outputs.voiceDeployment }
+  { name: 'AZURE_OPENAI_IMAGE_DEPLOYMENT', value: foundry.outputs.imageDeployment }
 ] : []
 
 resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApp) {
@@ -162,3 +163,4 @@ output foundryProjectEndpoint string = foundry.outputs.projectEndpoint
 output azureOpenAIEndpoint string = foundry.outputs.azureOpenAIEndpoint
 output drawingDeployment string = foundry.outputs.drawingDeployment
 output voiceDeployment string = foundry.outputs.voiceDeployment
+output imageDeployment string = foundry.outputs.imageDeployment

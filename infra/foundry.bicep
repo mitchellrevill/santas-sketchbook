@@ -7,6 +7,7 @@ param voiceCapacity int = 1
 
 var accountName = 'ai-santas-sketchbook-${uniqueString(resourceGroup().id)}'
 var drawingModelName = 'gpt-6.1-terra'
+var imageModelName = 'gpt-image-2.5-flare'
 var deployVoice = !empty(voiceModelVersion)
 var inferenceRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd')
 
@@ -92,8 +93,31 @@ resource appInference 'Microsoft.Authorization/roleAssignments@2022-04-01' = if 
   }
 }
 
+resource image 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
+  name: imageModelName
+  parent: account
+  sku: {
+    name: 'GlobalStandard'
+    capacity: 1
+  }
+  properties: {
+    model: {
+      format: 'OpenAI'
+      name: imageModelName
+      version: '2026-09-08'
+    }
+    versionUpgradeOption: 'NoAutoUpgrade'
+  }
+  // The account only accepts one project or model write at a time.
+  dependsOn: [
+    drawing
+    voice
+  ]
+}
+
 output accountId string = account.id
 output projectEndpoint string = 'https://${account.name}.services.ai.azure.com/api/projects/${project.name}'
 output azureOpenAIEndpoint string = 'https://${account.name}.openai.azure.com'
 output drawingDeployment string = drawing.name
 output voiceDeployment string = deployVoice ? voiceModelName : ''
+output imageDeployment string = image.name

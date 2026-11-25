@@ -28,6 +28,7 @@ AI_BACKEND=foundry
 AZURE_OPENAI_ENDPOINT=https://<foundry-account>.openai.azure.com
 AZURE_OPENAI_DRAWING_DEPLOYMENT=gpt-6.1-terra
 AZURE_OPENAI_LIVE_DEPLOYMENT=gpt-live-1
+AZURE_OPENAI_IMAGE_DEPLOYMENT=gpt-image-2.5-flare
 ```
 
-Set `AZURE_OPENAI_LIVE_DEPLOYMENT` to the actual voice deployment name when available. Start the app and check that `/api/config` reports `foundry` and the expected voice state. Use a synthetic sketch and an adult voice to check microphone connection, a spoken reply, a delegated drawing request, Undo and Stop. Image conversion still requires the separate OpenAI image provider. [GPT-Live WebRTC API](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/gpt-live-webrtc) · [Azure Responses API](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses)
+Use the actual voice and image deployment names from the Foundry outputs. Start the app and check that `/api/config` reports `foundry` and the expected model names. Use a synthetic sketch and an adult voice to check a microphone connection, a delegated drawing, an image edit, Undo and Stop. The hosted app uses its managed identity for all three Foundry models. [GPT-Live WebRTC API](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/gpt-live-webrtc) · [Azure Responses API](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses) · [Azure image edits API](https://learn.microsoft.com/en-us/azure/foundry/reference/rest/images-create-image-edit-multipart-images-create-image-edit-json)

@@ -45,6 +45,24 @@ test('Foundry voice and drawing use Azure deployment names and Entra authenticat
   assert.equal(requests.length, 2);
 });
 
+test('Foundry image edits use the configured GPT Image deployment and Entra token', async () => {
+  const imageDeployment = 'gpt-image-2.5-flare';
+  const provider = createOpenAI({
+    backend: 'foundry', foundryEndpoint: 'https://sketchbook.openai.azure.com',
+    imageDeployment, imageModel: imageDeployment,
+  }, async (url, options) => {
+    assert.equal(url, 'https://sketchbook.openai.azure.com/openai/v1/images/edits');
+    assert.equal(options.headers.Authorization, 'Bearer mock-entra-token');
+    const request = JSON.parse(options.body);
+    assert.equal(request.model, imageDeployment);
+    assert.deepEqual(request.images, [{ image_url: image }]);
+    assert.equal(request.size, '1536x1024');
+    assert.equal(request.output_format, 'png');
+    return Response.json({ data: [{ b64_json: image.slice(22) }] });
+  }, async () => 'mock-entra-token');
+  assert.deepEqual(await provider.convert(image, '', ''), { image });
+});
+
 test('site passcode protects both the page and API and throttles failed attempts', async t => {
   const server = createApp({ getConfig: () => config, sitePasscode: 'test-code' });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

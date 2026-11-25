@@ -50,3 +50,4 @@ output foundryProjectEndpoint string = stack.outputs.foundryProjectEndpoint
 output azureOpenAIEndpoint string = stack.outputs.azureOpenAIEndpoint
 output drawingDeployment string = stack.outputs.drawingDeployment
 output voiceDeployment string = stack.outputs.voiceDeployment
+output imageDeployment string = stack.outputs.imageDeployment
