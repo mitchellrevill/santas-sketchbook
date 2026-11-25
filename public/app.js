@@ -32,6 +32,7 @@ board.beforeResize = cancelOperation;
 $('stop-action').addEventListener('click', cancelOperation);
 document.addEventListener('keydown', event => { if (event.key === 'Escape') cancelOperation(); });
 $('drawing').addEventListener('pointermove', event => {
+  if (event.buttons & 1) voice.noteActivity();
   const bounds = board.canvas.getBoundingClientRect();
   lastPointer = { x: Math.max(0, Math.min(1000, (event.clientX - bounds.left) / bounds.width * 1000)), y: Math.max(0, Math.min(1000, (event.clientY - bounds.top) / bounds.height * 1000)) };
 });
@@ -143,6 +144,7 @@ function transcriptText() { return transcript.map(item => `${item.speaker}: ${it
 const voice = new Voice({ audio: $('voice-audio'), post,
   onDelegation: id => handleDelegation(id),
   onAudio: stream => orb.attach(stream),
+  onIdle: () => notice('Voice ended after two quiet minutes. Tap the microphone to start again.'),
   onState(state, muted) {
     $('voice-label').textContent = { idle: 'Talk to Santa’s little helper', connecting: 'Cancel connection', active: 'Finish talking', stopping: 'Finishing…' }[state];
     $('voice-state').textContent = { idle: 'Your AI idea helper', connecting: 'Getting the microphone ready', active: muted ? 'Microphone paused' : 'Microphone on · Santa’s little helper is listening', stopping: 'Microphone off' }[state];
@@ -171,6 +173,12 @@ const voice = new Voice({ audio: $('voice-audio'), post,
     if (speaker === 'Santa’s little helper') { $('caption').hidden = false; $('caption').textContent = transcript.at(-1).text.slice(-260); }
   }, onError: message => notice(message, true),
 });
+function noteUserActivity(event) {
+  if (event.isTrusted) voice.noteActivity();
+}
+document.addEventListener('click', noteUserActivity);
+document.addEventListener('input', noteUserActivity);
+$('drawing').addEventListener('pointerdown', () => voice.noteActivity());
 function transcriptTextLength() { return transcript.reduce((total, item) => total + item.text.length, 0); }
 
 $('voice').addEventListener('click', async () => {

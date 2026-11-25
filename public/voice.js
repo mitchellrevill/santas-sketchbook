@@ -1,9 +1,19 @@
+const IDLE_TIMEOUT_MS = 2 * 60_000;
+
 export class Voice {
-  constructor({ audio, post, onState, onTranscript, onError, onAudio = () => {}, onDelegation = () => {} }) {
-    Object.assign(this, { audio, post, onState, onTranscript, onError, onAudio, onDelegation });
+  constructor({ audio, post, onState, onTranscript, onError, onIdle = () => {}, onAudio = () => {}, onDelegation = () => {} }) {
+    Object.assign(this, { audio, post, onState, onTranscript, onError, onIdle, onAudio, onDelegation });
     this.state = 'idle'; this.generation = 0; this.muted = false;
   }
   setState(state) { this.state = state; this.onState(state, this.muted); }
+  noteActivity() {
+    if (this.state !== 'active') return;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      this.stop();
+      this.onIdle();
+    }, IDLE_TIMEOUT_MS);
+  }
   async start(prepare) {
     if (this.state !== 'idle') return;
     const generation = ++this.generation; this.muted = false; this.setState('connecting');
@@ -35,9 +45,14 @@ export class Voice {
         let event; try { event = JSON.parse(data); } catch { return; }
         if (event.type === 'session.started' && this.state === 'connecting') {
           clearTimeout(this.connectTimer); this.setState('active');
+          this.noteActivity();
         } else if (event.type === 'session.closed') this.cleanup();
         else if (event.type === 'session.input_transcript.delta' || event.type === 'session.output_transcript.delta') {
-          if (this.state === 'active' && typeof event.delta === 'string') this.onTranscript(event.type.includes('input_') ? 'You' : 'Santa’s little helper', event.delta, event.start_ms, event.end_ms);
+          if (this.state === 'active' && typeof event.delta === 'string') {
+            const fromParticipant = event.type === 'session.input_transcript.delta';
+            if (fromParticipant && event.delta.trim()) this.noteActivity();
+            this.onTranscript(fromParticipant ? 'You' : 'Santa’s little helper', event.delta, event.start_ms, event.end_ms);
+          }
         } else if (event.type === 'session.delegation.created') {
           const id = event.delegation?.id;
           if (this.state === 'active' && event.delegation?.target === 'client' && typeof id === 'string' && !this.delegations.has(id)) {
@@ -92,6 +107,7 @@ export class Voice {
   }
   stop() {
     if (this.state === 'idle' || this.state === 'stopping') return;
+    clearTimeout(this.idleTimer);
     this.microphone?.getTracks().forEach(track => { track.enabled = false; track.stop(); });
     this.audio.pause(); this.setState('stopping'); clearTimeout(this.connectTimer);
     if (this.events?.readyState === 'open') {
@@ -100,7 +116,7 @@ export class Voice {
     } else this.cleanup();
   }
   cleanup() {
-    ++this.generation; clearTimeout(this.closeTimer); clearTimeout(this.connectTimer);
+    ++this.generation; clearTimeout(this.idleTimer); clearTimeout(this.closeTimer); clearTimeout(this.connectTimer);
     this.controller?.abort(); this.microphone?.getTracks().forEach(track => track.stop());
     this.events?.close(); this.peer?.close(); this.muted = false; this.audio.pause(); this.audio.srcObject = null; this.audio.hidden = true;
     this.events = null; this.peer = null; this.microphone = null; this.setState('idle');

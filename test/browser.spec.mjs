@@ -48,17 +48,30 @@ async function configured(page, backend = 'openai') {
 }
 async function canvasData(page) { return page.locator('#drawing').evaluate(canvas => canvas.toDataURL()); }
 
-test('voice stays active beyond three minutes and can still be stopped', async ({ page }) => {
+test('voice closes after two idle minutes while drawing and speech extend the session', async ({ page }) => {
   await mockVoice(page); await configured(page);
   await page.clock.install();
   await page.locator('#voice').click();
   await expect(page.locator('#voice-state')).toContainText('Microphone on');
-  await page.clock.fastForward(240_000);
+  await page.clock.fastForward(90_000);
+  await page.locator('#starter').click();
+  const drawing = await canvasData(page);
+  await page.clock.fastForward(100_000);
   await expect(page.locator('#voice-state')).toContainText('Microphone on');
-  expect(await page.evaluate(() => liveTest.sent.some(event => event.type === 'session.close'))).toBe(false);
-  await expect(page.locator('#notice')).not.toContainText('Time for a little break');
+  const transcript = type => page.evaluate(type => liveTest.channel.dispatchEvent(new MessageEvent('message', {
+    data: JSON.stringify({ type, delta: 'Hello there.', start_ms: 0, end_ms: 100 }),
+  })), type);
+  await transcript('session.input_transcript.delta');
+  await page.clock.fastForward(100_000);
+  await expect(page.locator('#voice-state')).toContainText('Microphone on');
+  await transcript('session.output_transcript.delta');
+  await page.clock.fastForward(25_000);
+  expect(await page.evaluate(() => liveTest.sent.filter(event => event.type === 'session.close').length)).toBe(1);
+  await expect(page.locator('#notice')).toContainText('Voice ended');
+  expect(await canvasData(page)).toBe(drawing);
+  await page.clock.fastForward(5_000);
   await page.locator('#voice').click();
-  expect(await page.evaluate(() => liveTest.sent.some(event => event.type === 'session.close'))).toBe(true);
+  await expect(page.locator('#voice-state')).toContainText('Microphone on');
 });
 
 const littleMan = { action: 'draw', message: 'A little man.', strokes: [
