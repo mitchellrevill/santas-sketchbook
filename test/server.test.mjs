@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import { createApp } from '../server.mjs';
+import { createOpenAI } from '../lib/openai.mjs';
 import { canvasLayout } from '../lib/canvas-layout.mjs';
 import { validateDrawingPlan } from '../lib/drawing-agent.mjs';
 
@@ -14,6 +15,35 @@ const payload = { adultTest: true, image, notes: 'Golden runners', conversation:
 const drawPayload = { adultTest: true, image, conversation: 'You: Draw a little man.', viewport: { width: 1440, height: 1000 }, pointer: { x: 500, y: 400 } };
 const drawingPlan = { action: 'draw', message: 'A little man', strokes: [{ colour: '#353c3b', width: 4, points: [{ x: 500, y: 300 }, { x: 500, y: 450 }] }] };
 const helperResponse = plan => Response.json({ status: 'completed', output: [{ type: 'function_call', name: 'draw_on_canvas', arguments: JSON.stringify(plan) }] });
+
+test('Foundry voice and drawing use Azure deployment names and Entra authentication', async () => {
+  const foundryEndpoint = 'https://sketchbook.openai.azure.com';
+  const requests = [];
+  const provider = createOpenAI({
+    backend: 'foundry', foundryEndpoint, liveModel: 'voice-deployment',
+    drawingModel: 'terra-deployment', imageModel: 'gpt-image-2',
+  }, async (url, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer mock-entra-token');
+    requests.push([url, JSON.parse(options.body)]);
+    return requests.length === 1
+      ? Response.json({ session: { id: 'voice' }, transport: { sdp: 'answer' } })
+      : helperResponse(drawingPlan);
+  }, async () => 'mock-entra-token');
+  assert.equal((await provider.session('v=0\r\n')).transport.sdp, 'answer');
+  assert.deepEqual(await provider.draw(drawPayload), drawingPlan);
+  const [[liveUrl, voice], [drawingUrl, drawing]] = requests;
+  assert.equal(liveUrl, foundryEndpoint + '/openai/v1/live/sessions');
+  assert.equal(voice.session.model, 'voice-deployment');
+  assert.deepEqual(voice.session.delegation, { type: 'client' });
+  assert.equal(voice.session.client, undefined);
+  assert.equal(voice.transport.type, 'webrtc');
+  assert.equal(drawingUrl, foundryEndpoint + '/openai/v1/responses');
+  assert.equal(drawing.model, 'terra-deployment');
+  assert.equal(drawing.store, false);
+  assert.equal(drawing.prompt_cache_options, undefined);
+  await assert.rejects(provider.convert(image, '', ''), { code: 'key_missing' });
+  assert.equal(requests.length, 2);
+});
 
 test('hosted mode accepts only the configured HTTPS host and origin', async t => {
   const publicOrigin = 'https://sketchbook.example';

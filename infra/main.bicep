@@ -1,0 +1,47 @@
+targetScope = 'subscription'
+
+param resourceGroupName string = 'rg-santas-sketchbook-uksouth-dev-001'
+param hostingLocation string = 'uksouth'
+param foundryLocation string = 'swedencentral'
+param registryName string = 'crsantasketchbookuks01'
+param existingAcrPullAssignmentName string = ''
+@description('Full sha256 digest in the santas-sketchbook repository. Leave empty to bootstrap the registry without starting the app.')
+param imageDigest string = ''
+@secure()
+param csrfToken string = ''
+param enableHostedFoundry bool = false
+param voiceModelName string = 'gpt-live-1.1'
+@description('Set only after confirming this version in the Azure catalogue. Empty skips the voice model deployment.')
+param voiceModelVersion string = ''
+@minValue(1)
+param voiceCapacity int = 1
+
+resource group 'Microsoft.Resources/resourceGroups@2025-04-01' = {
+  name: resourceGroupName
+  location: hostingLocation
+}
+
+module stack 'sketchbook.bicep' = {
+  name: 'sketchbook-infrastructure'
+  scope: group
+  params: {
+    location: hostingLocation
+    foundryLocation: foundryLocation
+    registryName: registryName
+    existingAcrPullAssignmentName: existingAcrPullAssignmentName
+    imageDigest: imageDigest
+    csrfToken: csrfToken
+    enableHostedFoundry: enableHostedFoundry
+    voiceModelName: voiceModelName
+    voiceModelVersion: voiceModelVersion
+    voiceCapacity: voiceCapacity
+  }
+}
+
+output url string = stack.outputs.url
+output registry string = stack.outputs.registry
+output foundryAccountId string = stack.outputs.foundryAccountId
+output foundryProjectEndpoint string = stack.outputs.foundryProjectEndpoint
+output azureOpenAIEndpoint string = stack.outputs.azureOpenAIEndpoint
+output drawingDeployment string = stack.outputs.drawingDeployment
+output voiceDeployment string = stack.outputs.voiceDeployment

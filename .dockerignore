@@ -1,6 +1,8 @@
 **
 !Dockerfile
 !server.mjs
+!package.json
+!package-lock.json
 !lib/
 !lib/**
 !public/

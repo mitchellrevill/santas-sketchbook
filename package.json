@@ -12,5 +12,6 @@
     "test:browser": "playwright test",
     "check:account": "node scripts/check-account.mjs"
   },
-  "devDependencies": { "@playwright/test": "1.64.1" }
+  "devDependencies": { "@playwright/test": "1.64.1" },
+  "dependencies": { "@azure/identity": "4.14.1" }
 }

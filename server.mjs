@@ -109,10 +109,14 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
         const config = getConfig();
         const demo = config.backend === 'codex';
         if (demo) await codexProvider(config).status();
-        json(200, { configured: demo || Boolean(config.apiKey), voiceConfigured: Boolean(config.apiKey), csrfToken,
-          backend: demo ? 'codex' : 'openai', liveModel: config.liveModel,
+        const voiceConfigured = config.backend === 'foundry'
+          ? Boolean(config.foundryEndpoint && config.liveModel) : Boolean(config.apiKey);
+        const configured = config.backend === 'foundry'
+          ? Boolean(config.foundryEndpoint && (config.liveModel || config.drawingModel)) : demo || voiceConfigured;
+        json(200, { configured, voiceConfigured, csrfToken,
+          backend: config.backend ?? 'openai', liveModel: config.liveModel,
           imageModel: demo ? 'Codex native image generation' : config.imageModel,
-          drawingModel: config.drawingModel || 'gpt-6.1-terra' }); return;
+          drawingModel: config.drawingModel ?? 'gpt-6.1-terra' }); return;
       }
       if (request.method !== 'POST' || !['/api/session', '/api/convert', '/api/draw', '/api/assess', '/api/review'].includes(pathname)) throw new AppError(404, 'Not found.');
       if (request.headers.origin !== origin) throw new AppError(403, 'Unexpected request origin.');
@@ -188,6 +192,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   createApp({ publicOrigin, csrfToken }).listen(config.port, publicOrigin ? '0.0.0.0' : '127.0.0.1', () => {
     console.log(`Santa's Sketchbook: ${publicOrigin ?? `http://localhost:${config.port}`}`);
     if (config.backend === 'codex') console.log('Codex demo: helper and images use the existing ChatGPT login. Voice still uses the OpenAI API.');
-    console.log(config.apiKey ? 'OpenAI key configured; model access needs a live check.' : 'Drawing ready. Connect OpenAI using setup.ps1 to enable AI.');
+    if (config.backend === 'foundry') console.log('Foundry mode: uses Azure CLI sign-in locally and managed identity in Azure.');
+    else console.log(config.apiKey ? 'OpenAI key configured; model access needs a live check.' : 'Drawing ready. Connect OpenAI using setup.ps1 to enable AI.');
   });
 }

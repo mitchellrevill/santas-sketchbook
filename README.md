@@ -4,10 +4,11 @@ A personal, local prototype for free drawing, brainstorming with an AI voice hel
 
 ## Run locally
 
-Requires Node.js 24 or later. The app has no runtime npm dependencies.
+Requires Node.js 24 or later. Install the locked dependencies before starting.
 
 ```powershell
 cd 'C:\Users\mitch\source\repos\ai-projects\santas-sketchbook'
+npm ci
 npm start
 ```
 
@@ -80,13 +81,9 @@ The API tests cover request boundaries, credentials, selected models, validated 
 
 ## Azure Container Apps preview
 
-The root Dockerfile packages the Node server without npm dependencies. Use external HTTPS ingress on port 3017 and set `PUBLIC_ORIGIN` to the app's HTTPS origin, without a trailing slash. Set `SKETCHBOOK_CSRF_TOKEN` from a Container Apps secret so a browser tab can keep its request token after the app scales to zero and wakes again.
+The root Dockerfile packages the Node server and installs its runtime dependencies. The [Bicep template](infra/main.bicep) defines the UK South resources, including HTTPS ingress and private image pulls using a managed identity. It sets the public origin and reads the stable request token from a Container Apps secret. See the [infrastructure and local verification notes](infra/README.md) for the parameters and Foundry setup.
 
 The Consumption preview uses HTTP scaling with zero to one replica. It runs in drawing mode with no AI credentials. Add authenticated access and server-enforced usage controls before enabling a hosted AI provider.
-
-## Later Azure Foundry work
-
-`lib/openai.mjs` contains the OpenAI-specific adapter. A later Foundry version should replace that adapter with the verified Azure endpoints, authentication and available deployment names. This repository does not claim API compatibility with an unverified Foundry GPT-Live deployment. Hosted AI also needs authentication, server-enforced usage controls, appropriate child privacy safeguards and real voice/content evaluation.
 
 ## Hosted Site and session recovery
 
