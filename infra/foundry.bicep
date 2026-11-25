@@ -55,6 +55,10 @@ resource drawing 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' =
     }
     versionUpgradeOption: 'NoAutoUpgrade'
   }
+  // Foundry serialises project and model changes on the parent account.
+  dependsOn: [
+    project
+  ]
 }
 
 resource voice 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = if (deployVoice) {
