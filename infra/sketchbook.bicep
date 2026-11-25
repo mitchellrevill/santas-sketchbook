@@ -2,6 +2,7 @@ param location string
 param foundryLocation string
 param registryName string
 param existingAcrPullAssignmentName string
+param existingFoundryInferenceAssignmentName string
 param imageDigest string
 @secure()
 param csrfToken string
@@ -70,6 +71,7 @@ module foundry 'foundry.bicep' = {
   params: {
     location: foundryLocation
     appPrincipalId: enableHostedFoundry ? appIdentity.properties.principalId : ''
+    existingInferenceAssignmentName: existingFoundryInferenceAssignmentName
     voiceModelName: voiceModelName
     voiceModelVersion: voiceModelVersion
     voiceCapacity: voiceCapacity

@@ -1,5 +1,6 @@
 param location string
 param appPrincipalId string = ''
+param existingInferenceAssignmentName string = ''
 param voiceModelName string = 'gpt-live-1'
 param voiceModelVersion string = '2026-09-10'
 param voiceCapacity int = 1
@@ -82,7 +83,7 @@ resource voice 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = i
 }
 
 resource appInference 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(appPrincipalId)) {
-  name: guid(account.id, appPrincipalId, inferenceRole)
+  name: empty(existingInferenceAssignmentName) ? guid(account.id, appPrincipalId, inferenceRole) : existingInferenceAssignmentName
   scope: account
   properties: {
     principalId: appPrincipalId

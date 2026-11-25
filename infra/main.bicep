@@ -5,6 +5,7 @@ param hostingLocation string = 'uksouth'
 param foundryLocation string = 'swedencentral'
 param registryName string = 'crsantasketchbookuks01'
 param existingAcrPullAssignmentName string = ''
+param existingFoundryInferenceAssignmentName string = ''
 @description('Full sha256 digest in the santas-sketchbook repository. Leave empty to bootstrap the registry without starting the app.')
 param imageDigest string = ''
 @secure()
@@ -31,6 +32,7 @@ module stack 'sketchbook.bicep' = {
     foundryLocation: foundryLocation
     registryName: registryName
     existingAcrPullAssignmentName: existingAcrPullAssignmentName
+    existingFoundryInferenceAssignmentName: existingFoundryInferenceAssignmentName
     imageDigest: imageDigest
     csrfToken: csrfToken
     sitePasscode: sitePasscode
