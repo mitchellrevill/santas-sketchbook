@@ -3,7 +3,7 @@ param appPrincipalId string = ''
 param existingInferenceAssignmentName string = ''
 param voiceModelName string = 'gpt-live-1'
 param voiceModelVersion string = '2026-09-10'
-param voiceCapacity int = 5
+param voiceCapacity int = 10
 
 var accountName = 'ai-santas-sketchbook-${uniqueString(resourceGroup().id)}'
 var drawingModelName = 'gpt-6.1-terra'
