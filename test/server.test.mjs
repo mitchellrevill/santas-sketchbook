@@ -180,12 +180,17 @@ test('offscreen review compares both snapshots and returns a bounded verdict wit
   let received;
   const { post } = await app(t, async (url, options) => {
     received = JSON.parse(options.body);
-    return visualResponse('review_drawing', { approved: false, message: 'The star covers the dragon.' });
+    return visualResponse('review_drawing', { approved: false, reason: 'overlap', message: 'The star covers the dragon.' });
   });
-  const response = await post('/api/review', { ...canvasContext, candidate: snapshotImage });
+  const latestRequest = 'Draw it beside the dragon instead.';
+  const response = await post('/api/review', { ...canvasContext, candidate: snapshotImage, latestRequest });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { approved: false, message: 'The star covers the dragon.', revision: 7 });
-  assert.equal(received.input.find(item => item.role === 'user').content.filter(item => item.type === 'input_image').length, 2);
+  assert.deepEqual(await response.json(), { approved: false, reason: 'overlap', message: 'The star covers the dragon.', revision: 7 });
+  const { content } = received.input.find(item => item.role === 'user');
+  assert.equal(content.filter(item => item.type === 'input_image').length, 2);
+  const context = JSON.parse(content[0].text);
+  assert.equal(context.latestRequest, latestRequest);
+  assert.equal(context.conversation, canvasContext.conversation);
   assert.equal(received.tool_choice.name, 'review_drawing');
 });
 
@@ -273,13 +278,20 @@ test('planner receives measured layout and bounded repair feedback; invalid maps
     calls++; received = JSON.parse(options.body); return helperResponse(drawingPlan);
   });
   const inkMap = Array(20).fill('.'.repeat(20)); inkMap[5] = '.....###............';
-  const repair = { previousPlan: drawingPlan, feedback: 'The runners overlap the body; separate them vertically.' };
-  assert.equal((await post('/api/draw', { ...canvasContext, snapshot: true, pointer: null, inkMap, repair })).status, 200);
-  const context = JSON.parse(received.input.find(item => item.role === 'user').content[0].text);
+  const feedback = { previousPlan: drawingPlan, reason: 'overlap', feedback: 'The runners overlap the body; separate them vertically.' };
+  const repair = { ...feedback, candidate: snapshotImage };
+  const latestRequest = 'Put it under the tree.';
+  assert.equal((await post('/api/draw', { ...canvasContext, snapshot: true, pointer: null, inkMap, repair, latestRequest })).status, 200);
+  const { content } = received.input.find(item => item.role === 'user');
+  const context = JSON.parse(content[0].text);
   assert.equal(context.layout.measured, true);
   assert.deepEqual(context.layout.occupiedRegions, [{ x: 250, y: 250, width: 150, height: 50 }]);
-  assert.deepEqual(context.repair, repair);
-  for (const changes of [{ inkMap: ['bad'] }, { repair: { ...repair, feedback: 'x'.repeat(501) } },
+  assert.deepEqual(context.repair, feedback);
+  assert.equal(context.latestRequest, latestRequest);
+  assert.equal(context.conversation, canvasContext.conversation);
+  assert.deepEqual(content.filter(item => item.type === 'input_image').map(item => item.image_url), [canvasContext.image, snapshotImage]);
+  for (const changes of [{ inkMap: ['bad'] }, { latestRequest: 'x'.repeat(1001) }, { repair: { ...repair, feedback: 'x'.repeat(501) } },
+    { repair: { ...repair, reason: 'approved' } }, { repair: { ...repair, candidate: 'invalid' } },
     { repair: { ...repair, previousPlan: { ...drawingPlan, action: 'convert' } } }]) {
     assert.equal((await post('/api/draw', { ...drawPayload, ...changes })).status, 400);
   }

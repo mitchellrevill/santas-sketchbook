@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readConfig } from './lib/config.mjs';
 import { AppError, createOpenAI } from './lib/openai.mjs';
-import { validateScene } from './lib/scene.mjs';
+import { reviewReasons, validateScene } from './lib/scene.mjs';
 import { createCodex } from './lib/codex.mjs';
 import { validateDrawingPlan } from './lib/drawing-agent.mjs';
 
@@ -40,6 +40,13 @@ function validPng(image, snapshot = false) {
   return snapshot ? width >= 1 && height >= 1 && width <= 1024 && height <= 1024 : width === 1536 && height === 1024;
 }
 
+function validatePreview(image, preview) {
+  if (!validPng(preview, true)) throw new AppError(400, 'Invalid drawing preview.');
+  const original = Buffer.from(image.slice(22), 'base64');
+  const candidate = Buffer.from(preview.slice(22), 'base64');
+  if (!original.subarray(16, 24).equals(candidate.subarray(16, 24))) throw new AppError(400, 'The drawing preview dimensions do not match.');
+}
+
 function validateCanvasContext(body, requireRevision = false) {
   if (!body.viewport || !['width', 'height'].every(axis => Number.isInteger(body.viewport[axis]) && body.viewport[axis] > 0 && body.viewport[axis] <= 8192)) throw new AppError(400, 'Invalid drawing page dimensions.');
   const exclusions = body.exclusions ?? [];
@@ -47,16 +54,20 @@ function validateCanvasContext(body, requireRevision = false) {
     || !['x', 'y', 'width', 'height'].every(key => Number.isFinite(rect[key]) && rect[key] >= 0 && rect[key] <= 1000)
     || rect.width === 0 || rect.height === 0 || rect.x + rect.width > 1000.01 || rect.y + rect.height > 1000.01)) throw new AppError(400, 'Invalid control locations.');
   if (typeof body.conversation !== 'string' || body.conversation.length > 12000) throw new AppError(400, 'The conversation is too long.');
+  if (body.latestRequest !== undefined && (typeof body.latestRequest !== 'string' || !body.latestRequest.trim()
+    || body.latestRequest.length > 1000)) throw new AppError(400, 'Invalid latest drawing request.');
   if (requireRevision && (!Number.isSafeInteger(body.revision) || body.revision < 0 || body.revision > 1_000_000_000)) throw new AppError(400, 'Invalid canvas revision.');
   if (body.suggestionAllowed !== undefined && typeof body.suggestionAllowed !== 'boolean') throw new AppError(400, 'Invalid suggestion preference.');
   if (body.inkMap !== undefined && (!Array.isArray(body.inkMap) || body.inkMap.length !== 20
     || body.inkMap.some(row => typeof row !== 'string' || !/^[.#]{20}$/.test(row)))) throw new AppError(400, 'Invalid canvas coordinate map.');
   if (body.repair != null) {
-    if (typeof body.repair.feedback !== 'string' || !body.repair.feedback.trim() || body.repair.feedback.length > 500) throw new AppError(400, 'Invalid drawing feedback.');
+    const { feedback, reason, candidate } = body.repair;
+    if (typeof feedback !== 'string' || !feedback.trim() || feedback.length > 500
+      || (reason !== undefined && (!reviewReasons.includes(reason) || reason === 'approved'))) throw new AppError(400, 'Invalid drawing feedback.');
     try {
       const previousPlan = validateDrawingPlan(body.repair.previousPlan);
       if (!['draw', 'erase'].includes(previousPlan.action)) throw new Error('Expected a drawing.');
-      body.repair = { previousPlan, feedback: body.repair.feedback };
+      body.repair = { previousPlan, feedback, reason, candidate };
     } catch { throw new AppError(400, 'Invalid previous drawing plan.'); }
   }
   if (body.scene != null) {
@@ -156,7 +167,8 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
       response.once('close', () => {
         if (!response.writableFinished) logRequest('request.disconnected', { ms: Math.round(performance.now() - started) });
       });
-      const body = await readJson(request, pathname === '/api/session' ? 70_000 : pathname === '/api/review' ? 18_100_000 : 9_100_000);
+      const canvasPair = pathname === '/api/review' || pathname === '/api/draw';
+      const body = await readJson(request, pathname === '/api/session' ? 70_000 : canvasPair ? 18_100_000 : 9_100_000);
       const config = getConfig();
       const provider = config.backend === 'codex' && pathname !== '/api/session'
         ? codexProvider(config) : createOpenAI(config, fetchImpl, undefined, logRequest);
@@ -172,12 +184,7 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
         } finally { sessionBusy = false; }
       } else if (pathname === '/api/assess' || pathname === '/api/review') {
         validateCanvasContext(body, true);
-        if (pathname === '/api/review') {
-          if (!validPng(body.candidate, true)) throw new AppError(400, 'Invalid drawing preview.');
-          const original = Buffer.from(body.image.slice(22), 'base64');
-          const candidate = Buffer.from(body.candidate.slice(22), 'base64');
-          if (!original.subarray(16, 24).equals(candidate.subarray(16, 24))) throw new AppError(400, 'The drawing preview dimensions do not match.');
-        }
+        if (pathname === '/api/review') validatePreview(body.image, body.candidate);
         if (visionBusy || conversionBusy || drawingBusy) throw new AppError(429, 'The picture helper is busy. Keep drawing and try again later.', 'picture_check_busy');
         if (pathname === '/api/assess' && Date.now() - lastAssessment < 5000) throw new AppError(429, 'Please leave a little time between picture checks.', 'assessment_cooldown');
         visionBusy = true;
@@ -187,6 +194,7 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
       } else if (pathname === '/api/draw') {
         if (!validPng(body.image, body.snapshot === true) || typeof body.conversation !== 'string' || !body.conversation.trim()) throw new AppError(400, 'A drawing and a clear drawing request are required.');
         validateCanvasContext(body);
+        if (body.repair?.candidate !== undefined) validatePreview(body.image, body.repair.candidate);
         if (body.pointer !== null && (!body.pointer || !['x','y'].every(axis => Number.isFinite(body.pointer[axis]) && body.pointer[axis] >= 0 && body.pointer[axis] <= 1000))) throw new AppError(400, 'Invalid drawing location.');
         if (drawingBusy || conversionBusy) throw new AppError(429, 'The page is already being updated. Please wait a moment.', 'drawing_busy');
         drawingBusy = true;

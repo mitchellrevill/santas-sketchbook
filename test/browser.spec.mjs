@@ -336,25 +336,38 @@ test('visual rejection revises once against the unchanged canvas and draws only 
   await mockVoice(page); await configured(page);
   const initial = await canvasData(page);
   const requests = [];
-  let reviews = 0;
+  const reviews = [];
   await page.route('**/api/draw', async route => {
     requests.push(route.request().postDataJSON());
     expect(await canvasData(page)).toBe(initial);
     await route.fulfill({ json: littleMan });
   });
   await page.route('**/api/review', route => {
-    reviews++;
-    return route.fulfill({ json: { approved: reviews === 2, message: reviews === 1 ? 'Separate the head from the hat.' : 'Fits well.',
-      revision: route.request().postDataJSON().revision } });
+    const body = route.request().postDataJSON();
+    reviews.push(body);
+    const approved = reviews.length === 2;
+    return route.fulfill({ json: { approved, reason: approved ? 'approved' : 'overlap',
+      message: approved ? 'Fits well.' : 'Separate the head from the hat.', revision: body.revision } });
   });
   await page.locator('#voice').click();
   await expect(page.locator('#voice-state')).toContainText('Microphone on');
+  await page.evaluate(() => liveTest.channel.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
+    type: 'session.output_transcript.delta', delta: 'Would you like a little man with a winter hat?',
+    start_ms: Date.now() - 2000, end_ms: Date.now() - 1000,
+  }) })));
   await delegate(page, 'Draw a little man.');
   await expect(page.locator('#notice')).toHaveText('There you go! You can add to it or Undo.', { timeout: 15000 });
   expect(requests).toHaveLength(2);
   expect(requests[1].image).toBe(requests[0].image);
-  expect(requests[1].repair).toEqual({ previousPlan: littleMan, feedback: 'Separate the head from the hat.' });
-  expect(reviews).toBe(2);
+  expect(reviews).toHaveLength(2);
+  for (const body of [...requests, ...reviews]) {
+    expect(body.latestRequest).toBe('Draw a little man.');
+    expect(body.conversation).toBe(requests[0].conversation);
+    expect(body.conversation).toContain('You: Draw a little man.');
+    expect(body.conversation).toContain('Would you like a little man with a winter hat?');
+  }
+  expect(requests[1].repair).toEqual({ previousPlan: littleMan, reason: 'overlap',
+    feedback: 'Separate the head from the hat.', candidate: reviews[0].candidate });
   await page.locator('#undo').click();
   expect(await canvasData(page)).toBe(initial);
 });
@@ -371,14 +384,18 @@ test('measured ink map locates marks and rejected repairs stop after two plans',
     expect(body.inkMap[19]).toBe('.'.repeat(20));
     return route.fulfill({ json: littleMan });
   });
-  await page.route('**/api/review', route => route.fulfill({ json: { approved: false, message: 'The shapes overlap.',
+  await page.route('**/api/review', route => route.fulfill({ json: { approved: false, reason: 'overlap', message: 'The shapes overlap.',
     revision: route.request().postDataJSON().revision } }));
   await page.locator('#voice').click();
   await expect(page.locator('#voice-state')).toContainText('Microphone on');
   await delegate(page, 'Draw a little man.');
-  await expect(page.locator('#notice')).toContainText('after revising it', { timeout: 15000 });
+  await expect(page.locator('#notice')).toHaveText('We kept your original drawing. The shapes overlap.', { timeout: 15000 });
   expect(plans).toBe(2);
   expect(await canvasData(page)).toBe(initial);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Open debug log' }).click();
+  await expect(page.locator('#debug-log')).toContainText('"approved":false,"reason":"overlap"');
+  await expect(page.locator('#debug-log')).not.toContainText('Draw a little man.');
 });
 
 test('bucket fills one enclosed area, keeps the chosen tool when changing colour, and supports Undo', async ({ page }) => {

@@ -372,7 +372,7 @@ async function handleDelegation(id, typed = false) {
       report('No new participant request was received. Ask them what they would like you to do.'); return;
     }
     if (!typed) lastHandledTurn = turnKey;
-    const conversation = `${transcriptText().slice(-10800)}\nLatest participant request: ${latest.text.slice(-1000)}`;
+    const conversation = transcriptText(), latestRequest = latest.text.slice(-1000);
     if (assessmentRequest) stage('waiting_for_assessment', 'Our friend is looking at your drawing…');
     await waitForAssessment(signal);
     signal.throwIfAborted();
@@ -384,7 +384,7 @@ async function handleDelegation(id, typed = false) {
         { code: 'canvas_changed' });
     };
     stage('planning', 'Our friend is planning your picture…', { revision: snapshot.revision });
-    const context = { ...snapshot, snapshot: true, conversation, exclusions, scene: sceneRevision === snapshot.revision ? scene : null };
+    const context = { ...snapshot, snapshot: true, conversation, latestRequest, exclusions, scene: sceneRevision === snapshot.revision ? scene : null };
     let plan, repair = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       plan = await post('/api/draw', { ...context, pointer: lastPointer, repair }, signal);
@@ -396,7 +396,7 @@ async function handleDelegation(id, typed = false) {
         break;
       }
       let feedback = '';
-      let candidate;
+      let candidate, reason;
       try { candidate = board.preview(plan.strokes, exclusions); }
       catch (error) {
         feedback = error.message;
@@ -407,12 +407,13 @@ async function handleDelegation(id, typed = false) {
         const review = await post('/api/review', { ...context, candidate }, signal);
         assertCurrent();
         if (review.revision !== snapshot.revision) throw Object.assign(new Error('The drawing check is out of date. Nothing was changed.'), { code: 'review_outdated' });
-        logEvent('delegation.reviewed', { action: op.id, approved: review.approved, attempt: attempt + 1 });
+        reason = review.reason;
+        logEvent('delegation.reviewed', { action: op.id, approved: review.approved, reason: reason ?? 'unspecified', attempt: attempt + 1 });
         if (!review.approved) feedback = review.message || 'The requested object was not recognisable or did not fit the scene.';
       }
       if (!feedback) break;
-      if (attempt === 1) throw Object.assign(new Error('Santa’s little helper could not make that drawing fit well after revising it. Nothing was changed.'), { code: 'review_rejected' });
-      repair = { previousPlan: plan, feedback: feedback.slice(0, 500) };
+      if (attempt === 1) throw Object.assign(new Error(`We kept your original drawing. ${feedback}`), { code: 'review_rejected' });
+      repair = { previousPlan: plan, feedback: feedback.slice(0, 500), reason, candidate };
       stage('revising', 'Our friend is improving the shapes and placement…');
     }
     assertCurrent();
