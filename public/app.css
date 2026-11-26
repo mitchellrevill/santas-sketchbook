@@ -82,8 +82,9 @@ button svg { pointer-events: none; }
 .chat-message { max-width: 92%; width: fit-content; margin: 0 0 9px; padding: 7px 10px; border-radius: 9px; background: white; }
 .chat-message.participant { margin-left: auto; background: #e3eee6; }
 .chat-message strong { display: block; }
-#hold-to-talk { touch-action: none; user-select: none; }
-#hold-to-talk[aria-pressed="true"] { color: white; background: var(--green); }
+#talk-toggle .mic-toggle-state::after { content: 'Off'; }
+#talk-toggle[aria-pressed="true"] { color: white; background: var(--green); }
+#talk-toggle[aria-pressed="true"] .mic-toggle-state::after { content: 'On'; }
 #debug-dialog { width: min(690px, calc(100% - 32px)); }
 #debug-log { padding: 12px; background: #f2f5f0; border-radius: 9px; max-height: 45svh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
 @media(max-width: 650px) { dialog.ideas-dialog { margin: auto; } }

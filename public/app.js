@@ -61,7 +61,7 @@ function refreshDrawing() {
 
 function controlExclusions() {
   const canvas = board.canvas.getBoundingClientRect();
-  return [...document.querySelectorAll('.voice-card,.toolbar,.page-actions,#hold-to-talk,#caption,#stop-action')]
+  return [...document.querySelectorAll('.voice-card,.toolbar,.page-actions,#talk-toggle,#caption,#stop-action')]
     .filter(element => !element.hidden && element.getClientRects().length)
     .slice(0, 12).map(element => {
       const rect = element.getBoundingClientRect();
@@ -176,7 +176,7 @@ const voice = new Voice({ audio: $('voice-audio'), post,
   onIdle: () => notice('Voice ended after two quiet minutes. Tap the microphone to start again.'),
   onState(state, muted) {
     $('voice-label').textContent = { idle: 'Talk to Santa’s little helper', connecting: 'Cancel connection', active: 'Finish talking', stopping: 'Finishing…' }[state];
-    $('voice-state').textContent = { idle: 'Your AI idea helper', connecting: 'Getting the microphone ready', active: muted ? (voice.pushToTalk ? 'Hold to talk · Microphone off' : 'Microphone paused') : 'Microphone on · Santa’s little helper is listening', stopping: 'Microphone off' }[state];
+    $('voice-state').textContent = { idle: 'Your AI idea helper', connecting: 'Getting the microphone ready', active: muted ? (voice.tapToTalk ? 'Microphone off · Tap to talk' : 'Microphone paused') : 'Microphone on · Santa’s little helper is listening', stopping: 'Microphone off' }[state];
     $('voice').disabled = state === 'stopping';
     const label = state === 'idle' ? 'Talk to Santa’s little helper' : `${$('voice-label').textContent} · ${$('voice-state').textContent}`;
     $('voice').setAttribute('aria-label', label); $('voice').title = label;
@@ -187,11 +187,10 @@ const voice = new Voice({ audio: $('voice-audio'), post,
       clearTimeout(assessmentTimer);
     }
     if (state === 'active') scheduleAssessment();
-    $('mute').hidden = state !== 'active' || voice.pushToTalk;
+    $('mute').hidden = state !== 'active' || voice.tapToTalk;
     $('mute').textContent = muted ? 'Unmute mic' : 'Mute mic';
-    $('hold-to-talk').hidden = state !== 'active' || !voice.pushToTalk;
-    $('hold-to-talk').setAttribute('aria-pressed', String(state === 'active' && !muted));
-    $('hold-to-talk').textContent = state === 'active' && !muted ? 'Listening…' : 'Hold to talk';
+    $('talk-toggle').hidden = state !== 'active' || !voice.tapToTalk;
+    $('talk-toggle').setAttribute('aria-pressed', String(state === 'active' && !muted));
   },
   onTranscript(speaker, delta, start, end) {
     const previous = transcript.at(-1);
@@ -254,29 +253,13 @@ $('copy-debug').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(diagnostics.join('\n')); $('debug-status').textContent = 'Copied.'; }
   catch { $('debug-status').textContent = 'Select and copy the log below.'; }
 });
-$('push-to-talk').addEventListener('change', event => {
-  voice.setPushToTalk(event.target.checked);
+$('tap-to-talk').addEventListener('change', event => {
+  voice.setTapToTalk(event.target.checked);
   try { localStorage.setItem('sketchbook-push-to-talk', String(event.target.checked)); } catch {}
 });
-try { $('push-to-talk').checked = localStorage.getItem('sketchbook-push-to-talk') !== 'false'; } catch {}
-voice.setPushToTalk($('push-to-talk').checked);
-const talkButton = $('hold-to-talk');
-talkButton.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || !event.isPrimary) return;
-  talkButton.setPointerCapture(event.pointerId);
-  voice.holdToTalk(true);
-});
-for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) {
-  talkButton.addEventListener(type, () => voice.holdToTalk(false));
-}
-for (const type of ['keydown', 'keyup']) {
-  talkButton.addEventListener(type, event => {
-    if (![' ', 'Enter'].includes(event.key)) return;
-    event.preventDefault();
-    if (!event.repeat) voice.holdToTalk(type === 'keydown');
-  });
-}
-window.addEventListener('blur', () => voice.holdToTalk(false));
+try { $('tap-to-talk').checked = localStorage.getItem('sketchbook-push-to-talk') !== 'false'; } catch {}
+voice.setTapToTalk($('tap-to-talk').checked);
+$('talk-toggle').addEventListener('click', () => voice.toggleMute());
 $('ideas-button').addEventListener('click', () => $('ideas-dialog').showModal());
 $('chat-form').addEventListener('submit', async event => {
   event.preventDefault();

@@ -33,8 +33,8 @@ async function delegate(page, text, id = 'delegate-1') {
 async function mockConversionPlan(page) {
   await page.route('**/api/draw', route => route.fulfill({ json: { action: 'convert', message: 'Turn this into a photo.', strokes: [] } }));
 }
-async function configured(page, backend = 'openai', pushToTalk = false) {
-  if (!pushToTalk) await page.addInitScript(() => localStorage.setItem('sketchbook-push-to-talk', 'false'));
+async function configured(page, backend = 'openai', tapToTalk = false) {
+  if (!tapToTalk) await page.addInitScript(() => localStorage.setItem('sketchbook-push-to-talk', 'false'));
   await page.route('**/api/assess', route => route.fulfill({ json: {
     observation: 'A drawing on the page.', uncertainty: '', plan: [], suggestion: '',
     revision: route.request().postDataJSON().revision,
@@ -49,7 +49,7 @@ async function configured(page, backend = 'openai', pushToTalk = false) {
 }
 async function canvasData(page) { return page.locator('#drawing').evaluate(canvas => canvas.toDataURL()); }
 
-test('push to talk starts muted and releases the microphone on key up or focus loss', async ({ page }) => {
+test('tap to talk starts muted and toggles the microphone without closing voice', async ({ page }) => {
   await mockVoice(page);
   await page.addInitScript(() => {
     navigator.mediaDevices.getUserMedia = async () => {
@@ -58,24 +58,28 @@ test('push to talk starts muted and releases the microphone on key up or focus l
     };
   });
   await configured(page, 'foundry', true);
+  await page.clock.install();
   await page.getByRole('button', { name: 'Settings' }).click();
-  await expect(page.getByRole('checkbox', { name: 'Push to talk' })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Tap to talk' })).toBeChecked();
   await page.getByRole('button', { name: 'Close settings' }).click();
   await page.locator('#voice').click();
-  const talk = page.locator('#hold-to-talk');
+  const talk = page.getByRole('button', { name: 'Microphone', exact: true });
   await expect(talk).toBeVisible();
   expect(await page.evaluate(() => testMic.enabled)).toBe(false);
   await talk.focus();
-  await page.keyboard.down('Space');
-  expect(await page.evaluate(() => testMic.enabled)).toBe(true);
-  await page.keyboard.up('Space');
-  expect(await page.evaluate(() => testMic.enabled)).toBe(false);
-  await talk.hover();
-  await page.mouse.down();
+  await page.keyboard.press('Space');
   expect(await page.evaluate(() => testMic.enabled)).toBe(true);
   await page.getByRole('button', { name: 'Chat' }).focus();
+  expect(await page.evaluate(() => testMic.enabled)).toBe(true);
+  await expect(talk).toHaveAttribute('aria-pressed', 'true');
+  await talk.click();
   expect(await page.evaluate(() => testMic.enabled)).toBe(false);
-  await page.mouse.up();
+  await expect(talk).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => liveTest.sent.some(event => event.type === 'session.close'))).toBe(false);
+  await talk.click();
+  await page.clock.fastForward(125_000);
+  expect(await page.evaluate(() => testMic.enabled)).toBe(false);
+  expect(await page.evaluate(() => liveTest.sent.some(event => event.type === 'session.close'))).toBe(true);
 });
 
 test('Foundry chat replies without a microphone and debug logs contain no chat text', async ({ page }) => {
@@ -142,7 +146,7 @@ test('conversation stays connected after a drawing update is rejected and a brie
   let planning;
   await page.route('**/api/draw', route => { planning = route; });
   await page.locator('#voice').click();
-  const talk = page.locator('#hold-to-talk');
+  const talk = page.locator('#talk-toggle');
   await expect(talk).toBeVisible();
   await delegate(page, 'Draw a little man.');
   await expect.poll(() => Boolean(planning)).toBe(true);
@@ -165,9 +169,9 @@ test('conversation stays connected after a drawing update is rejected and a brie
   });
   await page.clock.fastForward(6000);
   await talk.focus();
-  await page.keyboard.down('Space');
+  await page.keyboard.press('Space');
   await expect(talk).toHaveAttribute('aria-pressed', 'true');
-  await page.keyboard.up('Space');
+  await page.keyboard.press('Space');
   await expect(talk).toHaveAttribute('aria-pressed', 'false');
   expect(await page.evaluate(() => liveTest.sent.some(event => event.type === 'session.close'))).toBe(false);
   await page.getByRole('button', { name: 'Settings' }).click();

@@ -41,7 +41,7 @@
     <audio id="voice-audio" autoplay controls hidden aria-label="Santa’s little helper's voice playback"></audio>
   </aside>
 
-  <button id="hold-to-talk" class="small-button" type="button" aria-pressed="false" hidden>Hold to talk</button>
+  <button id="talk-toggle" class="small-button" type="button" aria-pressed="false" hidden><span>Microphone</span><span class="mic-toggle-state" aria-hidden="true"></span></button>
   <button id="stop-action" class="stop-action" hidden>Stop</button>
   <div id="controls-panel" class="controls-panel">
   <nav class="toolbar" aria-label="Drawing tools">
@@ -94,8 +94,8 @@
   <dialog id="settings-dialog" aria-labelledby="settings-title">
     <form method="dialog"><button class="close-button tool" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></form>
     <h2 id="settings-title">Settings</h2>
-    <label class="check-row"><input id="push-to-talk" type="checkbox" aria-describedby="push-to-talk-help" checked>Push to talk</label>
-    <p id="push-to-talk-help">Start voice with the blue orb, then hold the talk button to use the microphone.</p>
+    <label class="check-row"><input id="tap-to-talk" type="checkbox" aria-describedby="tap-to-talk-help" checked>Tap to talk</label>
+    <p id="tap-to-talk-help">Start voice with the blue orb. Tap Microphone once to turn it on and again to turn it off.</p>
     <button id="debug-button" type="button" class="small-button">Open debug log</button>
   </dialog>
   <dialog id="debug-dialog" aria-labelledby="debug-title">

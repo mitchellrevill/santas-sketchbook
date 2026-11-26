@@ -9,14 +9,14 @@ export class Voice {
   constructor({ audio, post, onState, onTranscript, onError, onIdle = () => {}, onAudio = () => {}, onDelegation = () => {}, onDiagnostic = () => {} }) {
     Object.assign(this, { audio, post, onState, onTranscript, onError, onIdle, onAudio, onDelegation, onDiagnostic });
     this.state = 'idle'; this.generation = 0; this.muted = false;
-    this.pushToTalk = true;
+    this.tapToTalk = true;
     this.contextSequence = 0;
   }
   setState(state) { this.state = state; this.onState(state, this.muted); }
   noteActivity() {
     if (this.state !== 'active') return;
     clearTimeout(this.idleTimer);
-    if (this.drawingInProgress || (this.pushToTalk && !this.muted)) return;
+    if (this.drawingInProgress) return;
     this.idleTimer = setTimeout(() => {
       this.stop('idle_timeout');
       this.onIdle();
@@ -28,8 +28,8 @@ export class Voice {
   }
   async start(prepare) {
     if (this.state !== 'idle') return;
-    const generation = ++this.generation; this.muted = this.pushToTalk; this.setState('connecting');
-    this.onDiagnostic('voice.connecting', { mode: this.pushToTalk ? 'push_to_talk' : 'hands_free' });
+    const generation = ++this.generation; this.muted = this.tapToTalk; this.setState('connecting');
+    this.onDiagnostic('voice.connecting', { mode: this.tapToTalk ? 'tap_to_talk' : 'hands_free' });
     this.delegations = new Set();
     try {
       await prepare();
@@ -146,22 +146,18 @@ export class Voice {
   toggleMute() {
     if (this.state !== 'active') return;
     this.setMuted(!this.muted);
+    this.noteActivity();
+    this.onDiagnostic(this.muted ? 'voice.microphone_off' : 'voice.microphone_on');
   }
   setMuted(muted) {
     this.muted = muted;
     this.microphone?.getAudioTracks().forEach(track => { track.enabled = !muted; });
     this.onState(this.state, this.muted);
   }
-  setPushToTalk(enabled) {
-    this.pushToTalk = enabled;
+  setTapToTalk(enabled) {
+    this.tapToTalk = enabled;
     if (['active', 'connecting'].includes(this.state)) this.setMuted(enabled);
     this.noteActivity();
-  }
-  holdToTalk(held) {
-    if (!this.pushToTalk || this.state !== 'active' || this.muted === !held) return;
-    this.setMuted(!held);
-    this.noteActivity();
-    this.onDiagnostic(held ? 'voice.talk_held' : 'voice.talk_released');
   }
   stop(reason = 'user') {
     if (this.state === 'idle' || this.state === 'stopping') return;
