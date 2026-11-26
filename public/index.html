@@ -19,6 +19,7 @@
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 3h14v14l-4 4H5ZM8 8h8M8 12h6M14 21v-5h5"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="m10 3-.6 2.4-2 .9-2.2-.9-2 3.5L5 10.6v2.8l-1.8 1.7 2 3.5 2.2-.9 2 .9.6 2.4h4l.6-2.4 2-.9 2.2.9 2-3.5-1.8-1.7v-2.8l1.8-1.7-2-3.5-2.2.9-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/></symbol>
   </defs></svg>
 
   <main>
@@ -40,6 +41,7 @@
     <audio id="voice-audio" autoplay controls hidden aria-label="Santa’s little helper's voice playback"></audio>
   </aside>
 
+  <button id="hold-to-talk" class="small-button" type="button" aria-pressed="false" hidden>Hold to talk</button>
   <button id="stop-action" class="stop-action" hidden>Stop</button>
   <div id="controls-panel" class="controls-panel">
   <nav class="toolbar" aria-label="Drawing tools">
@@ -61,14 +63,49 @@
     <input id="file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
   </nav>
   <div class="page-actions">
-    <button id="ideas-button" class="tool" aria-label="Our ideas" title="Our ideas"><svg><use href="#i-note"/></svg></button>
+    <button id="ideas-button" class="tool" aria-label="Chat" title="Chat"><svg><use href="#i-note"/></svg></button>
+    <button id="settings-button" class="tool" aria-label="Settings" title="Settings"><svg><use href="#i-settings"/></svg></button>
     <button id="save" class="tool" aria-label="Save picture" title="Save picture"><svg><use href="#i-download"/></svg></button>
   </div>
   <div class="extra-actions"><button id="starter" class="text-button">Start with a sleigh</button><button id="mute" class="text-button" hidden>Mute mic</button><button id="preview-snow" class="text-button">Visit the ice floes</button></div>
   </div>
   </div>
 
-  <dialog id="ideas-dialog" class="ideas-dialog"><form method="dialog"><button class="close-button tool" aria-label="Close ideas"><svg><use href="#i-close"/></svg></button></form><h2>Our ideas</h2><p>Tell Santa’s little helper your ideas, or add them here. These notes help make your picture.</p><form id="demo-request-form" hidden><label for="demo-request">Ask Santa’s little helper to draw or enhance</label><p class="quiet">Temporary Codex demo: type a request here without starting the microphone.</p><input id="demo-request" type="text" maxlength="1000" placeholder="Draw a star in the upper-left corner"><button id="demo-submit" type="submit" class="small-button">Ask Santa’s little helper</button></form><label for="notes">My picture ideas</label><textarea id="notes" maxlength="2000" rows="5" placeholder="A cherry-red sleigh, golden stars and a very cosy Santa…"></textarea><label class="check-row"><input id="include-conversation" type="checkbox" checked>Use our chat when making the picture</label><details><summary>Our conversation</summary><div id="transcript" class="transcript">Your conversation will appear here.</div></details><button id="forget" class="text-button">Forget this conversation</button> <button id="reset-session" class="text-button">Reset sketchbook</button></dialog>
+  <dialog id="ideas-dialog" class="ideas-dialog" aria-labelledby="chat-title">
+    <form method="dialog"><button class="close-button tool" aria-label="Close chat"><svg><use href="#i-close"/></svg></button></form>
+    <h2 id="chat-title">Chat</h2>
+    <div id="transcript" class="transcript" aria-label="Conversation" tabindex="0">Your conversation will appear here.</div>
+    <form id="chat-form">
+      <label for="chat-input">Message Santa’s little helper</label>
+      <div class="chat-compose">
+        <input id="chat-input" type="text" maxlength="1000" placeholder="Draw a star in the corner">
+        <button id="chat-send" type="submit" class="magic-button" disabled>Send</button>
+      </div>
+      <p id="chat-status" role="status"></p>
+      <button id="chat-stop" type="button" class="small-button" hidden>Stop drawing helper</button>
+    </form>
+    <details class="chat-notes"><summary>Picture notes</summary>
+      <label for="notes">My picture ideas</label>
+      <textarea id="notes" maxlength="2000" rows="3" placeholder="Red sleigh, golden stars…"></textarea>
+      <label class="check-row"><input id="include-conversation" type="checkbox" checked>Use our chat when making the picture</label>
+    </details>
+    <button id="forget" class="text-button">Forget this conversation</button> <button id="reset-session" class="text-button">Reset sketchbook</button>
+  </dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog"><button class="close-button tool" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></form>
+    <h2 id="settings-title">Settings</h2>
+    <label class="check-row"><input id="push-to-talk" type="checkbox" aria-describedby="push-to-talk-help" checked>Push to talk</label>
+    <p id="push-to-talk-help">Start voice with the blue orb, then hold the talk button to use the microphone.</p>
+    <button id="debug-button" type="button" class="small-button">Open debug log</button>
+  </dialog>
+  <dialog id="debug-dialog" aria-labelledby="debug-title">
+    <form method="dialog"><button class="close-button tool" aria-label="Close debug log"><svg><use href="#i-close"/></svg></button></form>
+    <h2 id="debug-title">Debug log</h2>
+    <p>Recent voice, drawing and image requests from this tab.</p>
+    <button id="copy-debug" type="button" class="small-button">Copy log</button>
+    <span id="debug-status" role="status"></span>
+    <pre id="debug-log" tabindex="0"></pre>
+  </dialog>
   <dialog id="reset-dialog" aria-labelledby="reset-title">
     <h2 id="reset-title">Reset the sketchbook?</h2>
     <p>This ends voice and clears the picture, undo history, notes and chat from this page. Save your picture first if you want to keep it.</p>

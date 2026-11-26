@@ -33,7 +33,8 @@ async function delegate(page, text, id = 'delegate-1') {
 async function mockConversionPlan(page) {
   await page.route('**/api/draw', route => route.fulfill({ json: { action: 'convert', message: 'Turn this into a photo.', strokes: [] } }));
 }
-async function configured(page, backend = 'openai') {
+async function configured(page, backend = 'openai', pushToTalk = false) {
+  if (!pushToTalk) await page.addInitScript(() => localStorage.setItem('sketchbook-push-to-talk', 'false'));
   await page.route('**/api/assess', route => route.fulfill({ json: {
     observation: 'A drawing on the page.', uncertainty: '', plan: [], suggestion: '',
     revision: route.request().postDataJSON().revision,
@@ -47,6 +48,59 @@ async function configured(page, backend = 'openai') {
   await openTools(page);
 }
 async function canvasData(page) { return page.locator('#drawing').evaluate(canvas => canvas.toDataURL()); }
+
+test('push to talk starts muted and releases the microphone on key up or focus loss', async ({ page }) => {
+  await mockVoice(page);
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const track = window.testMic = { enabled: true, stop() {} };
+      return { getTracks: () => [track], getAudioTracks: () => [track] };
+    };
+  });
+  await configured(page, 'foundry', true);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByRole('checkbox', { name: 'Push to talk' })).toBeChecked();
+  await page.getByRole('button', { name: 'Close settings' }).click();
+  await page.locator('#voice').click();
+  const talk = page.locator('#hold-to-talk');
+  await expect(talk).toBeVisible();
+  expect(await page.evaluate(() => testMic.enabled)).toBe(false);
+  await talk.focus();
+  await page.keyboard.down('Space');
+  expect(await page.evaluate(() => testMic.enabled)).toBe(true);
+  await page.keyboard.up('Space');
+  expect(await page.evaluate(() => testMic.enabled)).toBe(false);
+  await talk.hover();
+  await page.mouse.down();
+  expect(await page.evaluate(() => testMic.enabled)).toBe(true);
+  await page.getByRole('button', { name: 'Chat' }).focus();
+  expect(await page.evaluate(() => testMic.enabled)).toBe(false);
+  await page.mouse.up();
+});
+
+test('Foundry chat replies without a microphone and debug logs contain no chat text', async ({ page }) => {
+  await configured(page, 'foundry');
+  const chat = 'Would a purple reindeer be funny?';
+  let calls = 0;
+  await page.route('**/api/session', route => { calls++; return route.abort(); });
+  await page.route('**/api/draw', async route => {
+    expect(route.request().postDataJSON().conversation).toContain(chat);
+    await route.fulfill({ headers: { 'x-sketchbook-request-id': 'test-trace-id' },
+      json: { action: 'none', message: 'Try a purple reindeer with yellow spots!', strokes: [] } });
+  });
+  await page.getByRole('button', { name: 'Chat' }).click();
+  await page.getByRole('textbox', { name: 'Message Santa’s little helper' }).fill(chat);
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(page.locator('#transcript')).toContainText('Try a purple reindeer with yellow spots!');
+  expect(calls).toBe(0);
+  await page.getByRole('button', { name: 'Close chat' }).click();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Open debug log' }).click();
+  const log = page.locator('#debug-log');
+  await expect(log).toContainText('test-trace-id');
+  await expect(log).toContainText('delegation.completed');
+  await expect(log).not.toContainText(chat);
+});
 
 test('voice closes after two idle minutes while drawing and speech extend the session', async ({ page }) => {
   await mockVoice(page); await configured(page);
@@ -81,6 +135,32 @@ const littleMan = { action: 'draw', message: 'A little man.', strokes: [
   { colour: '#353c3b', width: 5, points: [{x:440,y:350},{x:500,y:370},{x:560,y:350}] },
 ] };
 
+test('a repeated delegation and a closed voice channel leave accepted drawing work running', async ({ page }) => {
+  await mockVoice(page);
+  await configured(page);
+  const initial = await canvasData(page);
+  let reply;
+  await page.route('**/api/draw', route => { reply = route; });
+  await page.locator('#voice').click();
+  await expect(page.locator('#voice-state')).toContainText('Microphone on');
+  await delegate(page, 'Draw a little man.');
+  await expect.poll(() => Boolean(reply)).toBe(true);
+  await delegate(page, null, 'extra-delegation');
+  await page.evaluate(() => liveTest.channel.dispatchEvent(new MessageEvent('message', {
+    data: JSON.stringify({ type: 'session.closed' }),
+  })));
+  await expect(page.locator('#voice-state')).toContainText('Your AI idea helper');
+  await expect(page.locator('#stop-action')).toBeVisible();
+  await reply.fulfill({ json: littleMan });
+  await expect(page.locator('#stop-action')).toBeHidden();
+  expect(await canvasData(page)).not.toBe(initial);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Open debug log' }).click();
+  await expect(page.locator('#debug-log')).toContainText('action_in_progress');
+  await expect(page.locator('#debug-log')).toContainText('provider_closed');
+  await expect(page.locator('#debug-log')).toContainText('delegation.completed');
+});
+
 test('Codex demo accepts a typed drawing request without opening an API voice session', async ({ page }) => {
   await configured(page, 'codex');
   let voiceCalls = 0, submitted;
@@ -88,8 +168,8 @@ test('Codex demo accepts a typed drawing request without opening an API voice se
   await page.route('**/api/draw', route => { submitted = route.request().postDataJSON(); return route.fulfill({ json: littleMan }); });
   const initial = await canvasData(page);
   await page.locator('#ideas-button').click();
-  await page.locator('#demo-request').fill('Draw a little man.');
-  await page.locator('#demo-submit').click();
+  await page.locator('#chat-input').fill('Draw a little man.');
+  await page.locator('#chat-send').click();
   await expect(page.locator('#drawing-cursor')).toBeVisible();
   await expect(page.locator('#stop-action')).toBeHidden({ timeout: 15000 });
   expect(submitted.conversation).toContain('Draw a little man.');
@@ -104,8 +184,8 @@ test('Codex demo accepts typed enhancement and reveals the image through snowfal
   await page.route('**/api/draw', route => route.fulfill({ json: { action: 'convert', message: 'Enhance the picture.', strokes: [] } }));
   await page.route('**/api/convert', route => route.fulfill({ json: { image } }));
   await page.locator('#ideas-button').click();
-  await page.locator('#demo-request').fill('Turn this into a cool image.');
-  await page.locator('#demo-submit').click();
+  await page.locator('#chat-input').fill('Turn this into a cool image.');
+  await page.locator('#chat-send').click();
   await expect(page.locator('#snow-overlay')).toBeVisible();
   await expect(page.locator('#snow-overlay')).toBeHidden({ timeout: 7000 });
   await expect(page.locator('#notice')).toContainText('Look what you imagined');
@@ -467,8 +547,10 @@ test('conversion submits source and notes, reveals the new image and can undo it
   const output = await page.evaluate(() => { const canvas = document.createElement('canvas'); canvas.width = 1536; canvas.height = 1024; const context = canvas.getContext('2d'); context.fillStyle = '#77aadd'; context.fillRect(0,0,1536,1024); return canvas.toDataURL(); });
   let submitted;
   await page.route('**/api/convert', async route => { submitted = route.request().postDataJSON(); await new Promise(resolve => setTimeout(resolve, 300)); await route.fulfill({ json: { image: output } }); });
-  await page.locator('#ideas-button').click(); await page.locator('#notes').fill('Golden runners and red presents');
-  await page.getByRole('button', { name: 'Close ideas' }).click(); await page.locator('#voice').click();
+  await page.locator('#ideas-button').click();
+  await page.getByText('Picture notes', { exact: true }).click();
+  await page.locator('#notes').fill('Golden runners and red presents');
+  await page.getByRole('button', { name: 'Close chat' }).click(); await page.locator('#voice').click();
   await expect(page.locator('#voice-state')).toContainText('Microphone on');
   await delegate(page, 'Turn this into a photo please.');
   await expect(page.locator('#snow-overlay')).toBeVisible(); await expect(page.locator('#pen')).toBeDisabled();
@@ -581,6 +663,7 @@ test('full reset requires confirmation and clears drawing, notes and voice', asy
   await page.locator('#voice').click();
   await expect(page.locator('#mute')).toBeVisible();
   await page.locator('#ideas-button').click();
+  await page.getByText('Picture notes', { exact: true }).click();
   await page.locator('#notes').fill('Keep the red sleigh');
   await page.locator('#reset-session').click();
   await page.getByRole('button', { name: 'Keep sketchbook' }).click();

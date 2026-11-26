@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readConfig } from './lib/config.mjs';
 import { AppError, createOpenAI } from './lib/openai.mjs';
 import { validateScene } from './lib/scene.mjs';
@@ -89,6 +89,7 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
   let conversionBusy = false, drawingBusy = false, sessionBusy = false, visionBusy = false;
   let lastConversion = 0, lastSession = 0, lastAssessment = 0;
   const server = createServer(async (request, response) => {
+    let requestId;
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -142,13 +143,26 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
       if (request.headers.origin !== origin) throw new AppError(403, 'Unexpected request origin.');
       const supplied = Buffer.from(request.headers['x-sketchbook-token'] || '');
       if (supplied.length !== token.length || !timingSafeEqual(supplied, token)) throw new AppError(403, 'Reload the page and try again.');
+      requestId = randomUUID();
+      const started = performance.now();
+      response.setHeader('X-Sketchbook-Request-Id', requestId);
+      const logRequest = (event, fields = {}) => console.info('Sketchbook:', JSON.stringify({
+        event, requestId, route: pathname, ...fields,
+      }));
+      logRequest('request.started');
+      response.once('finish', () => logRequest('request.finished', {
+        status: response.statusCode, ms: Math.round(performance.now() - started),
+      }));
+      response.once('close', () => {
+        if (!response.writableFinished) logRequest('request.disconnected', { ms: Math.round(performance.now() - started) });
+      });
       const body = await readJson(request, pathname === '/api/session' ? 70_000 : pathname === '/api/review' ? 18_100_000 : 9_100_000);
       const config = getConfig();
       const provider = config.backend === 'codex' && pathname !== '/api/session'
-        ? codexProvider(config) : createOpenAI(config, fetchImpl);
+        ? codexProvider(config) : createOpenAI(config, fetchImpl, undefined, logRequest);
       if (pathname === '/api/session') {
         if (typeof body.sdp !== 'string' || body.sdp.length > 65_536 || !body.sdp.startsWith('v=0')) throw new AppError(400, 'A valid microphone connection offer is required.');
-        if (sessionBusy || Date.now() - lastSession < 10_000) throw new AppError(429, 'Please wait a moment before starting another conversation.');
+        if (sessionBusy || Date.now() - lastSession < 10_000) throw new AppError(429, 'Please wait a moment before starting another conversation.', 'voice_start_busy');
         sessionBusy = true;
         try {
           const result = await provider.session(body.sdp);
@@ -164,8 +178,8 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
           const candidate = Buffer.from(body.candidate.slice(22), 'base64');
           if (!original.subarray(16, 24).equals(candidate.subarray(16, 24))) throw new AppError(400, 'The drawing preview dimensions do not match.');
         }
-        if (visionBusy || conversionBusy || drawingBusy) throw new AppError(429, 'The picture helper is busy. Keep drawing and try again later.');
-        if (pathname === '/api/assess' && Date.now() - lastAssessment < 5000) throw new AppError(429, 'Please leave a little time between picture checks.');
+        if (visionBusy || conversionBusy || drawingBusy) throw new AppError(429, 'The picture helper is busy. Keep drawing and try again later.', 'picture_check_busy');
+        if (pathname === '/api/assess' && Date.now() - lastAssessment < 5000) throw new AppError(429, 'Please leave a little time between picture checks.', 'assessment_cooldown');
         visionBusy = true;
         if (pathname === '/api/assess') lastAssessment = Date.now();
         try { json(200, pathname === '/api/assess' ? await provider.assess(body) : await provider.review(body)); }
@@ -174,14 +188,14 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
         if (!validPng(body.image, body.snapshot === true) || typeof body.conversation !== 'string' || !body.conversation.trim()) throw new AppError(400, 'A drawing and a clear drawing request are required.');
         validateCanvasContext(body);
         if (body.pointer !== null && (!body.pointer || !['x','y'].every(axis => Number.isFinite(body.pointer[axis]) && body.pointer[axis] >= 0 && body.pointer[axis] <= 1000))) throw new AppError(400, 'Invalid drawing location.');
-        if (drawingBusy || conversionBusy) throw new AppError(429, 'The page is already being updated. Please wait a moment.');
+        if (drawingBusy || conversionBusy) throw new AppError(429, 'The page is already being updated. Please wait a moment.', 'drawing_busy');
         drawingBusy = true;
         try { json(200, await provider.draw(body)); }
         finally { drawingBusy = false; }
       } else {
         if (!validPng(body.image)) throw new AppError(400, 'Please submit a picture from the drawing canvas.');
         if (typeof body.notes !== 'string' || body.notes.length > 2000 || typeof body.conversation !== 'string' || body.conversation.length > 12000) throw new AppError(400, 'The idea notes are too long.');
-        if (conversionBusy || drawingBusy || Date.now() - lastConversion < 5000) throw new AppError(429, 'One picture at a time. Please wait a moment.');
+        if (conversionBusy || drawingBusy || Date.now() - lastConversion < 5000) throw new AppError(429, 'One picture at a time. Please wait a moment.', 'image_edit_busy');
         conversionBusy = true;
         try { json(200, await provider.convert(body.image, body.notes, body.conversation)); lastConversion = Date.now(); }
         finally { conversionBusy = false; }
@@ -192,10 +206,9 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
         code: error instanceof AppError ? error.code : 'internal_error',
       });
       // Never log bodies, transcripts, pictures or raw provider errors.
-      if (!(error instanceof AppError)) console.error('Local request failed:', error.name);
-      else if (error.status >= 500 || error.status === 429) console.warn('Request failed:', JSON.stringify({
-        route: new URL(request.url, 'http://localhost').pathname,
-        status: error.status, code: error.code,
+      if (requestId) console.warn('Request failed:', JSON.stringify({
+        requestId, status: error instanceof AppError ? error.status : 500,
+        code: error instanceof AppError ? error.code : 'internal_error',
       }));
     }
   });

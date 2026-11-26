@@ -35,7 +35,7 @@ npm run start:demo
 
 This uses the installed `codex app-server` over private stdio for drawing plans, canvas assessment, visual review and native image generation. It consumes the signed-in ChatGPT plan's Codex allowance. It does not copy authentication tokens or pass the OpenAI API key to Codex. `CODEX_BIN` can specify a Codex executable if it is not on PATH.
 
-Open **Our ideas** and type a request under **Ask Santa's little helper to draw or enhance**. Try “Draw a star in the upper-left corner”, then “Turn this into a cool image”. The normal pen animation, visual review, snow reveal and Undo still apply.
+Open **Chat** and type “Draw a star in the upper-left corner”, then “Turn this into a cool image”. The normal pen animation, visual review, snow reveal and Undo still apply.
 
 Voice remains GPT-Live with Willow through the OpenAI API, as requested. The installed Codex realtime route rejects ChatGPT authentication and requires API-key authentication, so demo mode does not fix the API voice billing issue. Typed requests demonstrate delegation and images without starting voice.
 
@@ -46,14 +46,16 @@ Stop the server and use `npm start` to return to the normal API backend. Alterna
 ## Use the prototype
 
 1. Draw anywhere on the page with a mouse, finger or pen. Use the controls beneath the orb for colours, thickness, image upload or **Start with a sleigh**. Uploads fit the canvas without cropping; they replace its contents and can be undone.
-2. Tap the blue orb to talk to the AI helper. Explore shapes, colours and whatever subject you choose. Santa's little helper uses Willow, keeps a loose plan, offers occasional ideas and leaves space for quiet drawing. While voice is active, a picture helper checks changed canvases after a pause and gives Santa's little helper factual observations; uncertain marks stay uncertain. It does not draw from those observations alone. **Mute mic** pauses input; tapping the orb again stops the microphone and cancels pending page changes. Hiding the tab stops the conversation too. The orb follows actual output audio through a Web Audio analyser, settles during silence and resets on disconnect. Reduced-motion preferences suppress its movement.
-3. Ask **“Draw a little man here”** to delegate a sketch. The helper plans against an aspect-preserving canvas snapshot and the real control locations. It renders a candidate offscreen and makes one visual check before a visible pen cursor draws the accepted strokes on the page. You can keep drawing while Santa's little helper thinks; changing the canvas makes the pending plan stale and it will not be applied. **Stop**, Escape, a new delegation while busy, stopping voice or resizing the page cancels pending work; partial drawings roll back. Completed sketches undo in one step. The helper cannot control the desktop cursor or execute code.
-4. Ask **“Turn this into a photo”** to start the snowy transformation. There is no generate button. The current canvas, notes and selected conversation are submitted once after the delegated helper identifies an explicit conversion request. Controls lock during conversion. The returned picture is decoded before the canvas changes. Failure or cancellation clears the snow and preserves the original drawing. **Our ideas** lets you review the transcript, add notes or exclude chat from the image request; notes take precedence.
+2. Tap the blue orb to start a conversation. Hold **Hold to talk** with a mouse, touch, Space or Enter. Let go to turn off the microphone. **Settings** offers hands-free mode. You can also open **Chat** to type questions and drawing requests without a microphone.
+3. Ask **“Draw a little man here”** to delegate a sketch. The helper checks a preview before a visible pen cursor draws the accepted strokes. Accepted work continues when voice ends or a repeat request arrives. Changing or resizing the canvas can make the plan stale. **Stop** cancels work and rolls back partial drawing. Completed sketches undo in one step.
+4. Ask **“Turn this into a photo”** to start the snowy transformation. The current canvas, notes and selected conversation accompany an explicit request. Controls lock during conversion and the returned picture is decoded before it replaces the sketch. **Chat → Picture notes** lets you add notes or exclude the conversation from the image request.
 5. Draw on the result, discuss another change and submit again. **Undo** retains up to eight prior canvas states. **Save picture** downloads a PNG.
 
 The snowfall under **Visit the ice floes** is only an animation preview. It does not generate or replace a picture and uses no credits. The starter sketch is a hand-coded drawing, not an AI result.
 
 The bucket tool fills a connected area using the selected colour and supports Undo. The agent can also draw closed shapes with solid palette fills; filled shapes are previewed and checked before being drawn, and the whole delegated drawing can be undone in one step.
+
+Open **Settings → Open debug log** to inspect or copy the last 200 events from that tab. Request IDs match the server's structured logs, which include elapsed time, HTTP status, error codes and upstream IDs when supplied. Diagnostic logs omit messages, drawings, audio, SDP and credentials.
 
 ## Models and data
 
