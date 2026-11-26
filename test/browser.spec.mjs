@@ -14,7 +14,7 @@ async function mockVoice(page) {
       createDataChannel() {
         const channel = new EventTarget(); channel.readyState = 'open'; channel.close = () => {};
         channel.send = message => liveTest.sent.push(JSON.parse(message));
-        liveTest.channel = this.channel = channel; return channel;
+        liveTest.peer = this; liveTest.channel = this.channel = channel; return channel;
       }
       async createOffer() { return { type: 'offer', sdp: 'v=0\r\n' }; }
       async setLocalDescription(offer) { this.localDescription = offer; }
@@ -134,6 +134,48 @@ const littleMan = { action: 'draw', message: 'A little man.', strokes: [
   { colour: '#353c3b', width: 5, points: [{x:500,y:440},{x:540,y:500}] },
   { colour: '#353c3b', width: 5, points: [{x:440,y:350},{x:500,y:370},{x:560,y:350}] },
 ] };
+
+test('conversation stays connected after a drawing update is rejected and a brief network interruption', async ({ page }) => {
+  await mockVoice(page);
+  await configured(page, 'foundry', true);
+  await page.clock.install();
+  let planning;
+  await page.route('**/api/draw', route => { planning = route; });
+  await page.locator('#voice').click();
+  const talk = page.locator('#hold-to-talk');
+  await expect(talk).toBeVisible();
+  await delegate(page, 'Draw a little man.');
+  await expect.poll(() => Boolean(planning)).toBe(true);
+  await page.clock.fastForward(125_000);
+  await expect(talk).toBeVisible();
+  await planning.fulfill({ json: littleMan });
+  await expect(page.locator('#stop-action')).toBeHidden();
+  await page.evaluate(() => {
+    const result = liveTest.sent.findLast(event => event.type === 'session.thinking.append' && event.delegation_id);
+    liveTest.channel.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
+      type: 'error', error: { code: 'invalid_delegation_id', client_event_id: result.event_id, message: 'private debug detail' },
+    }) }));
+    liveTest.peer.connectionState = 'disconnected';
+    liveTest.peer.dispatchEvent(new Event('connectionstatechange'));
+  });
+  await page.clock.fastForward(2000);
+  await page.evaluate(() => {
+    liveTest.peer.connectionState = 'connected';
+    liveTest.peer.dispatchEvent(new Event('connectionstatechange'));
+  });
+  await page.clock.fastForward(6000);
+  await talk.focus();
+  await page.keyboard.down('Space');
+  await expect(talk).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.up('Space');
+  await expect(talk).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => liveTest.sent.some(event => event.type === 'session.close'))).toBe(false);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Open debug log' }).click();
+  await expect(page.locator('#debug-log')).toContainText('invalid_delegation_id');
+  await expect(page.locator('#debug-log')).toContainText('"correlatedContext":true');
+  await expect(page.locator('#debug-log')).not.toContainText('private debug detail');
+});
 
 test('a repeated delegation and a closed voice channel leave accepted drawing work running', async ({ page }) => {
   await mockVoice(page);

@@ -364,7 +364,8 @@ async function handleDelegation(id, typed = false) {
     return;
   }
   const op = { controller: new AbortController(), generation: voice.generation, id: ++nextActionId, typed };
-  operation = op; clearTimeout(assessmentTimer); $('stop-action').hidden = false; $('chat-stop').hidden = false;
+  operation = op; voice.setDrawingInProgress(true);
+  clearTimeout(assessmentTimer); $('stop-action').hidden = false; $('chat-stop').hidden = false;
   const stage = (name, message, details) => {
     op.stage = name;
     logEvent('delegation.stage', { action: op.id, stage: name, source: typed ? 'chat' : 'voice', ...details });
@@ -481,7 +482,7 @@ async function handleDelegation(id, typed = false) {
       cancelled ? 'The action was cancelled. The original drawing is unchanged.' : 'The action failed. The original drawing is unchanged. Do not claim success.', message);
   } finally {
     if (operation === op) {
-      operation = null; $('stop-action').hidden = true;
+      operation = null; voice.setDrawingInProgress(false); $('stop-action').hidden = true;
       $('chat-stop').hidden = true; $('chat-status').textContent = '';
       $('work-status').hidden = true;
       setBusy(false); scheduleAssessment();

@@ -1,19 +1,30 @@
 const IDLE_TIMEOUT_MS = 2 * 60_000;
+const DISCONNECT_GRACE_MS = 5000;
+const CONTEXT_LIMIT_BYTES = 480;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const closeReasons = new Set(['close_requested', 'expired', 'content', 'remote_hangup', 'connection_lost']);
 
 export class Voice {
   constructor({ audio, post, onState, onTranscript, onError, onIdle = () => {}, onAudio = () => {}, onDelegation = () => {}, onDiagnostic = () => {} }) {
     Object.assign(this, { audio, post, onState, onTranscript, onError, onIdle, onAudio, onDelegation, onDiagnostic });
     this.state = 'idle'; this.generation = 0; this.muted = false;
     this.pushToTalk = true;
+    this.contextSequence = 0;
   }
   setState(state) { this.state = state; this.onState(state, this.muted); }
   noteActivity() {
     if (this.state !== 'active') return;
     clearTimeout(this.idleTimer);
+    if (this.drawingInProgress || (this.pushToTalk && !this.muted)) return;
     this.idleTimer = setTimeout(() => {
       this.stop('idle_timeout');
       this.onIdle();
     }, IDLE_TIMEOUT_MS);
+  }
+  setDrawingInProgress(inProgress) {
+    this.drawingInProgress = inProgress;
+    this.noteActivity();
   }
   async start(prepare) {
     if (this.state !== 'idle') return;
@@ -51,7 +62,11 @@ export class Voice {
           clearTimeout(this.connectTimer); this.setState('active');
           this.onDiagnostic('voice.connected');
           this.noteActivity();
-        } else if (event.type === 'session.closed') this.cleanup('provider_closed');
+        } else if (event.type === 'session.closed') {
+          const reason = closeReasons.has(event.reason) ? event.reason : 'provider_closed';
+          if (this.state === 'active') this.onError('Voice ended. Your picture is safe. Tap the orb to reconnect.');
+          this.cleanup(reason);
+        }
         else if (event.type === 'session.input_transcript.delta' || event.type === 'session.output_transcript.delta') {
           if (this.state === 'active' && typeof event.delta === 'string') {
             const fromParticipant = event.type === 'session.input_transcript.delta';
@@ -66,13 +81,32 @@ export class Voice {
             this.onDiagnostic('voice.duplicate_delegation');
           }
         } else if (event.type === 'error') {
-          this.onError('Santa’s little helper’s connection had a problem. Please try starting a new conversation.'); this.stop('provider_error');
+          const code = event.error?.code;
+          const clientId = event.error?.client_event_id;
+          this.onDiagnostic('voice.provider_error', {
+            code: typeof code === 'string' && /^[a-z0-9_]{1,48}$/i.test(code) ? code : 'unknown',
+            correlatedContext: typeof clientId === 'string' && /^sketchbook-context-\d+$/.test(clientId),
+            state: this.state,
+          });
+          if (this.state === 'connecting') {
+            this.onError('Voice could not start. Please try again.');
+            this.cleanup('provider_start_error');
+          }
         }
       });
       this.events.addEventListener('close', () => { if (generation === this.generation) this.cleanup('data_channel_closed'); });
       peer.addEventListener('connectionstatechange', () => {
-        if (generation === this.generation && ['failed', 'disconnected'].includes(peer.connectionState)) {
-          this.onError('The voice connection was interrupted. Your drawing is safe.'); this.cleanup(peer.connectionState);
+        if (generation !== this.generation) return;
+        clearTimeout(this.disconnectTimer);
+        const interrupted = () => {
+          if (generation !== this.generation || !['failed', 'disconnected'].includes(peer.connectionState)) return;
+          this.onError('The voice connection was interrupted. Your drawing is safe.');
+          this.cleanup(peer.connectionState);
+        };
+        if (peer.connectionState === 'failed') interrupted();
+        if (peer.connectionState === 'disconnected') {
+          this.onDiagnostic('voice.transport_waiting', { state: 'disconnected' });
+          this.disconnectTimer = setTimeout(interrupted, DISCONNECT_GRACE_MS);
         }
       });
       const offer = await peer.createOffer(); await peer.setLocalDescription(offer);
@@ -96,11 +130,13 @@ export class Voice {
   }
   context(content, delegationId = null) {
     if (this.state !== 'active' || this.events?.readyState !== 'open') return;
+    const bytes = encoder.encode(content);
+    const bounded = bytes.length > CONTEXT_LIMIT_BYTES ? decoder.decode(bytes.subarray(0, CONTEXT_LIMIT_BYTES)) : content;
     try {
-      this.events.send(JSON.stringify({ type: 'session.thinking.append', delegation_id: delegationId, content }));
+      this.events.send(JSON.stringify({ type: 'session.thinking.append',
+        event_id: `sketchbook-context-${++this.contextSequence}`, delegation_id: delegationId, content: bounded }));
     } catch {
-      this.cleanup('send_failed');
-      this.onError('Voice disconnected. Tap the microphone to reconnect.');
+      this.onDiagnostic('voice.context_send_failed');
     }
   }
   canvasContext(scene) {
@@ -119,11 +155,12 @@ export class Voice {
   setPushToTalk(enabled) {
     this.pushToTalk = enabled;
     if (['active', 'connecting'].includes(this.state)) this.setMuted(enabled);
+    this.noteActivity();
   }
   holdToTalk(held) {
     if (!this.pushToTalk || this.state !== 'active' || this.muted === !held) return;
-    this.noteActivity();
     this.setMuted(!held);
+    this.noteActivity();
     this.onDiagnostic(held ? 'voice.talk_held' : 'voice.talk_released');
   }
   stop(reason = 'user') {
@@ -140,6 +177,7 @@ export class Voice {
   cleanup(reason = 'user') {
     if (this.state !== 'idle') this.onDiagnostic('voice.closed', { reason });
     ++this.generation; clearTimeout(this.idleTimer); clearTimeout(this.closeTimer); clearTimeout(this.connectTimer);
+    clearTimeout(this.disconnectTimer);
     this.controller?.abort(); this.microphone?.getTracks().forEach(track => track.stop());
     this.events?.close(); this.peer?.close(); this.muted = false; this.audio.pause(); this.audio.srcObject = null; this.audio.hidden = true;
     this.events = null; this.peer = null; this.microphone = null; this.setState('idle');
