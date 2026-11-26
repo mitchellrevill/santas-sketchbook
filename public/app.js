@@ -293,6 +293,8 @@ $('confirm-reset').addEventListener('click', () => {
 });
 $('forget').addEventListener('click', () => {
   cancelOperation('forget_conversation'); voice.cleanup('forget_conversation'); scene = null; sceneRevision = -1; transcript = []; renderTranscript();
+  diagnostics.length = 0;
+  $('debug-log').textContent = '';
   $('caption').hidden = true; notice('Conversation cleared. Your picture is still here.');
 });
 
@@ -400,7 +402,7 @@ async function handleDelegation(id, typed = false) {
       try { candidate = board.preview(plan.strokes, exclusions); }
       catch (error) {
         feedback = error.message;
-        logEvent('delegation.preview_rejected', { action: op.id, attempt: attempt + 1 });
+        logEvent('delegation.preview_rejected', { action: op.id, attempt: attempt + 1, explanation: feedback });
       }
       if (!feedback) {
         stage('reviewing', 'Our friend is checking the shapes…', { attempt: attempt + 1 });
@@ -408,8 +410,9 @@ async function handleDelegation(id, typed = false) {
         assertCurrent();
         if (review.revision !== snapshot.revision) throw Object.assign(new Error('The drawing check is out of date. Nothing was changed.'), { code: 'review_outdated' });
         reason = review.reason;
-        logEvent('delegation.reviewed', { action: op.id, approved: review.approved, reason: reason ?? 'unspecified', attempt: attempt + 1 });
         if (!review.approved) feedback = review.message || 'The requested object was not recognisable or did not fit the scene.';
+        logEvent('delegation.reviewed', { action: op.id, approved: review.approved, reason: reason ?? 'unspecified',
+          attempt: attempt + 1, explanation: feedback || undefined });
       }
       if (!feedback) break;
       if (attempt === 1) throw Object.assign(new Error(`We kept your original drawing. ${feedback}`), { code: 'review_rejected' });

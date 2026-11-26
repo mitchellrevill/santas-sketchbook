@@ -384,7 +384,9 @@ test('measured ink map locates marks and rejected repairs stop after two plans',
     expect(body.inkMap[19]).toBe('.'.repeat(20));
     return route.fulfill({ json: littleMan });
   });
-  await page.route('**/api/review', route => route.fulfill({ json: { approved: false, reason: 'overlap', message: 'The shapes overlap.',
+  let reviews = 0;
+  await page.route('**/api/review', route => route.fulfill({ json: { approved: false, reason: 'overlap',
+    message: ++reviews === 1 ? 'The hat covers the face.' : 'The shapes overlap.',
     revision: route.request().postDataJSON().revision } }));
   await page.locator('#voice').click();
   await expect(page.locator('#voice-state')).toContainText('Microphone on');
@@ -394,8 +396,18 @@ test('measured ink map locates marks and rejected repairs stop after two plans',
   expect(await canvasData(page)).toBe(initial);
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('button', { name: 'Open debug log' }).click();
-  await expect(page.locator('#debug-log')).toContainText('"approved":false,"reason":"overlap"');
-  await expect(page.locator('#debug-log')).not.toContainText('Draw a little man.');
+  const debugLog = page.locator('#debug-log');
+  await expect(debugLog).toContainText('"reason":"overlap","attempt":1,"explanation":"The hat covers the face."');
+  await expect(debugLog).toContainText('"reason":"overlap","attempt":2,"explanation":"The shapes overlap."');
+  await expect(debugLog).not.toContainText('Draw a little man.');
+  await page.getByRole('button', { name: 'Close debug log' }).click();
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.getByRole('button', { name: 'Forget this conversation' }).click();
+  await page.getByRole('button', { name: 'Close chat' }).click();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Open debug log' }).click();
+  await expect(debugLog).not.toContainText('The hat covers the face.');
+  await expect(debugLog).not.toContainText('The shapes overlap.');
 });
 
 test('bucket fills one enclosed area, keeps the chosen tool when changing colour, and supports Undo', async ({ page }) => {
