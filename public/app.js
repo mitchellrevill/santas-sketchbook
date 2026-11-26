@@ -399,7 +399,7 @@ async function handleDelegation(id, typed = false) {
       }
       let feedback = '';
       let candidate, reason;
-      try { candidate = board.preview(plan.strokes, exclusions); }
+      try { candidate = board.preview(plan.strokes, exclusions, plan.lettering); }
       catch (error) {
         feedback = error.message;
         logEvent('delegation.preview_rejected', { action: op.id, attempt: attempt + 1, explanation: feedback });
@@ -424,7 +424,7 @@ async function handleDelegation(id, typed = false) {
       if (typed && $('ideas-dialog').open) $('ideas-dialog').close();
       setBusy(true);
       stage('drawing', plan.action === 'erase' ? 'Our friend is removing that part…' : 'Our friend is drawing your picture…');
-      await cursor.draw(plan.strokes, signal);
+      await cursor.draw(plan.strokes, signal, plan.lettering);
       scene = null; sceneRevision = -1;
       report(`The requested pen drawing was visually checked, then completed successfully: ${plan.message}. It can be undone in one step.`, 'Done! You can add to the picture or undo my last change.');
       notice('There you go! You can add to it or Undo.');

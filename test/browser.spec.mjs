@@ -456,6 +456,52 @@ test('agent filled shapes render identically to previews, Undo as one action, an
   expect(result).toEqual({ identical: true, blocked: true, pixel: [190, 65, 71, 255], restored: true });
 });
 
+test('delegated flag messages are visible in the review preview and the committed drawing', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.flagLettering = [];
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      window.flagLettering.push({ text, visible: this.canvas.id === 'drawing' });
+      return fillText.call(this, text, ...args);
+    };
+  });
+  await configured(page, 'foundry');
+  const before = await canvasData(page);
+  const messages = ['Report a bug', 'Add steps to reproduce'];
+  const flags = [240, 560].map(x => ({
+    colour: '#353c3b', fill: '#e8ac47', width: 3,
+    points: [{ x, y: 300 }, { x: x + 270, y: 300 }, { x: x + 270, y: 470 }, { x, y: 470 }],
+  }));
+  const lettering = messages.map((text, index) => ({
+    text, colour: '#353c3b', x: flags[index].points[0].x + 10, y: 310, width: 250, height: 150,
+  }));
+  await page.route('**/api/draw', route => route.fulfill({ json: { ...littleMan, strokes: flags, lettering } }));
+  let reviewed;
+  await page.route('**/api/review', route => {
+    reviewed = route.request().postDataJSON();
+    return route.fulfill({ json: { approved: true, reason: 'approved', message: '', revision: reviewed.revision } });
+  });
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.locator('#chat-input').fill('Draw two flags saying Report a bug and Add steps to reproduce.');
+  await page.locator('#chat-send').click();
+  await expect(page.locator('#notice')).toContainText('You can add to it or Undo', { timeout: 15000 });
+  const rendered = await page.locator('#drawing').evaluate((canvas, viewport) => {
+    const scale = Math.min(1024 / viewport.width, 1024 / viewport.height, 1);
+    const target = document.createElement('canvas');
+    target.width = Math.round(viewport.width * scale);
+    target.height = Math.round(viewport.height * scale);
+    target.getContext('2d').drawImage(canvas, 0, 0, target.width, target.height);
+    return target.toDataURL();
+  }, reviewed.viewport);
+  expect(rendered).toBe(reviewed.candidate);
+  const calls = await page.evaluate(() => window.flagLettering);
+  for (const visible of [false, true]) {
+    expect(calls.filter(entry => entry.visible === visible).map(entry => entry.text).join(' ')).toBe(messages.join(' '));
+  }
+  await page.locator('#undo').click();
+  expect(await canvasData(page)).toBe(before);
+});
+
 test('cancelled planning cannot paint a late result and ordinary chat does not call the helper', async ({ page }) => {
   await mockVoice(page); await configured(page); const initial = await canvasData(page);
   let calls = 0, pending;

@@ -272,6 +272,18 @@ test('targeted removal accepts only white strokes and undo cannot contain drawin
   assert.throws(() => validateDrawingPlan({ action: 'undo', message: '', strokes: [stroke] }));
 });
 
+test('drawing plans accept bounded lettering with or without strokes', () => {
+  const label = { text: 'Report a bug', colour: '#353c3b', x: 200, y: 100, width: 250, height: 100 };
+  const plan = { ...drawingPlan, lettering: [label] };
+  assert.deepEqual(validateDrawingPlan(plan), plan);
+  assert.deepEqual(validateDrawingPlan({ ...plan, strokes: [] }).lettering, [label]);
+  for (const badLabel of [{ ...label, x: 800 }, { ...label, height: 0 }, { ...label, text: ' ' },
+    { ...label, text: 'x'.repeat(161) }, { ...label, colour: 'red' }]) {
+    assert.throws(() => validateDrawingPlan({ ...plan, lettering: [badLabel] }), { code: 'drawing_lettering_invalid' });
+  }
+  assert.throws(() => validateDrawingPlan({ ...plan, action: 'undo', strokes: [] }), { code: 'drawing_lettering_invalid' });
+});
+
 test('planner receives measured layout and bounded repair feedback; invalid maps never reach the API', async t => {
   let received, calls = 0;
   const { post } = await app(t, async (url, options) => {

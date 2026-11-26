@@ -149,7 +149,7 @@ export class Drawing {
     });
     return { image: output.toDataURL('image/png'), viewport, revision: this.revision, inkMap };
   }
-  preview(strokes, exclusions) {
+  preview(strokes, exclusions, lettering = []) {
     const output = document.createElement('canvas');
     output.width = this.canvas.width; output.height = this.canvas.height;
     const ctx = output.getContext('2d');
@@ -174,6 +174,13 @@ export class Drawing {
         { x: rect.x, y: rect.y + rect.height }, { x: rect.x + rect.width, y: rect.y + rect.height },
       ].some(point => pointInPolygon(point, stroke.points)))) throw new Error('That filled shape would cover the controls. Try a different location.');
       paintStroke(ctx, stroke, output.width, output.height, bounds.width);
+    }
+    for (const label of lettering) {
+      if (exclusions.some(rect => label.x < rect.x + rect.width && label.x + label.width > rect.x
+        && label.y < rect.y + rect.height && label.y + label.height > rect.y)) {
+        throw new Error('The lettering would cover the controls. Move it to a clear area.');
+      }
+      paintLettering(ctx, layoutLettering(ctx, label, output.width, output.height));
     }
     return this.visionSnapshot(output).image;
   }
@@ -246,6 +253,44 @@ function paintStroke(ctx, stroke, width, height, cssWidth) {
   ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
 }
 
+function layoutLettering(ctx, label, canvasWidth, canvasHeight) {
+  const width = label.width * canvasWidth / 1000, height = label.height * canvasHeight / 1000;
+  const x = (label.x + label.width / 2) * canvasWidth / 1000;
+  const y = (label.y + label.height / 2) * canvasHeight / 1000;
+  const padding = Math.max(2, Math.min(width, height) * .06);
+  const words = label.text.split(/\s+/u);
+  const minSize = Math.max(10, Math.ceil(Math.max(canvasWidth, canvasHeight) * 10 / 1024));
+  ctx.save();
+  try {
+    for (let size = Math.min(64, Math.floor((height - 2 * padding) / 1.25)); size >= minSize; size--) {
+      ctx.font = `bold ${size}px sans-serif`;
+      const availableWidth = width - 2 * padding;
+      if (words.some(word => ctx.measureText(word).width > availableWidth)) continue;
+      const lines = [words[0]];
+      for (const word of words.slice(1)) {
+        const next = lines.at(-1) + ' ' + word;
+        if (ctx.measureText(next).width <= availableWidth) lines[lines.length - 1] = next;
+        else lines.push(word);
+      }
+      const lineHeight = size * 1.25;
+      if (lines.length * lineHeight <= height - 2 * padding) {
+        return { x, y, lines, lineHeight, font: ctx.font, colour: label.colour };
+      }
+    }
+  } finally { ctx.restore(); }
+  throw new Error('The lettering is too small to read. Give the requested words a larger space.');
+}
+
+function paintLettering(ctx, { x, y, lines, lineHeight, font, colour }) {
+  ctx.save();
+  ctx.font = font;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = colour;
+  lines.forEach((line, index) => ctx.fillText(line, x, y + (index - (lines.length - 1) / 2) * lineHeight));
+  ctx.restore();
+}
+
 function segmentTouchesRect(from, to, rect) {
   let start = 0, end = 1;
   for (const [origin, delta, min, max] of [
@@ -263,14 +308,15 @@ function segmentTouchesRect(from, to, rect) {
   return true;
 }
 
-// Bounded pen strokes only: this cursor never controls the desktop or runs code.
+// This cursor can only draw on the sketchbook canvas.
 export class DrawingCursor {
   constructor(board, element) { this.board = board; this.element = element; }
-  draw(strokes, signal) {
+  draw(strokes, signal, lettering = []) {
     signal.throwIfAborted();
     const board = this.board, canvas = board.canvas, ctx = board.ctx;
     const before = { image: ctx.getImageData(0, 0, canvas.width, canvas.height), hasContent: board.hasContent };
     const bounds = canvas.getBoundingClientRect();
+    const labels = lettering.map(label => layoutLettering(ctx, label, canvas.width, canvas.height));
     const segments = strokes.flatMap(stroke => {
       const points = stroke.fill ? [...stroke.points, stroke.points[0]] : stroke.points;
       return points.slice(1).map((point, index) => ({ from: points[index], to: point,
@@ -289,6 +335,7 @@ export class DrawingCursor {
           // Commit the exact same paths as the reviewed offscreen preview.
           ctx.putImageData(before.image, 0, 0);
           for (const stroke of strokes) paintStroke(ctx, stroke, canvas.width, canvas.height, bounds.width);
+          for (const label of labels) paintLettering(ctx, label);
           board.history.push(before);
           if (board.history.length > 8) board.history.shift();
           board.hasContent = true; board.changed(); resolve();
