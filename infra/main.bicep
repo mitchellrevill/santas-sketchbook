@@ -17,7 +17,7 @@ param voiceModelName string = 'gpt-live-1'
 @description('Azure catalogue version. Empty skips the voice model deployment.')
 param voiceModelVersion string = '2026-09-10'
 @minValue(1)
-param voiceCapacity int = 1
+param voiceCapacity int = 5
 
 resource group 'Microsoft.Resources/resourceGroups@2025-04-01' = {
   name: resourceGroupName
