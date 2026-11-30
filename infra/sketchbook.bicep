@@ -9,6 +9,7 @@ param csrfToken string
 @secure()
 param sitePasscode string
 param enableHostedFoundry bool
+param galleryStorageName string
 param voiceModelName string
 param voiceModelVersion string
 param voiceCapacity int
@@ -17,6 +18,10 @@ var appName = 'santas-sketchbook'
 var port = 3017
 var acrPullRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
 var deployApp = !empty(imageDigest)
+var galleryPath = '/mnt/sketchbook-gallery'
+var galleryEnvironment = empty(galleryStorageName) ? [] : [
+  { name: 'SKETCHBOOK_GALLERY_DIRECTORY', value: galleryPath }
+]
 
 resource environment 'Microsoft.App/managedEnvironments@2025-01-01' = {
   name: 'cae-santas-sketchbook-uksouth-dev'
@@ -132,8 +137,14 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApp) {
           env: concat([
             { name: 'PUBLIC_ORIGIN', value: publicOrigin }
             { name: 'SKETCHBOOK_CSRF_TOKEN', secretRef: 'csrf-token' }
-          ], passcodeEnvironment, foundryEnvironment)
+          ], passcodeEnvironment, foundryEnvironment, galleryEnvironment)
+          volumeMounts: empty(galleryStorageName) ? [] : [
+            { volumeName: 'gallery', mountPath: galleryPath }
+          ]
         }
+      ]
+      volumes: empty(galleryStorageName) ? [] : [
+        { name: 'gallery', storageType: 'AzureFile', storageName: galleryStorageName }
       ]
       scale: {
         minReplicas: 0

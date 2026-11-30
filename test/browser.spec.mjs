@@ -1,6 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 
+async function openSketchbook(page) {
+  await page.addInitScript(() => localStorage.setItem('sketchbook-tutorial-seen', 'yes'));
+  await page.goto('/');
+}
 async function openTools(page) {
   await expect(page.locator('#controls-panel')).toBeVisible();
 }
@@ -44,7 +48,7 @@ async function configured(page, backend = 'openai', tapToTalk = false) {
     revision: route.request().postDataJSON().revision,
   } }));
   await page.route('**/api/config', route => route.fulfill({ json: { configured: true, backend, voiceConfigured: true, csrfToken: 'test-token', liveModel: 'gpt-live-1.1', imageModel: 'gpt-image-2' } }));
-  await page.goto('/');
+  await openSketchbook(page);
   await openTools(page);
 }
 async function canvasData(page) { return page.locator('#drawing').evaluate(canvas => canvas.toDataURL()); }
@@ -601,7 +605,7 @@ test('ending voice while an image is generating lets the picture finish', async 
 });
 
 test('drawing, colour, thickness, eraser and undo operate on the actual canvas', async ({ page }) => {
-  await page.goto('/'); const initial = await canvasData(page);
+  await openSketchbook(page); const initial = await canvasData(page);
   await openTools(page);
   const canvas = page.locator('#drawing'), bounds = await canvas.boundingBox();
   await page.getByRole('button', { name: 'Winter blue', exact: true }).click();
@@ -621,7 +625,7 @@ test('drawing, colour, thickness, eraser and undo operate on the actual canvas',
 
 test('snowfall preview uses no paid endpoint and preserves the drawing', async ({ page }) => {
   let paidCalls = 0; page.on('request', req => { if (req.method() === 'POST') paidCalls++; });
-  await page.goto('/'); await openTools(page); await page.locator('#starter').click(); const initial = await canvasData(page);
+  await openSketchbook(page); await openTools(page); await page.locator('#starter').click(); const initial = await canvasData(page);
    await page.locator('#preview-snow').click();
   await expect(page.locator('#snow-overlay')).toBeVisible();
   expect(await page.locator('#snow-overlay').boundingBox()).toEqual(await page.locator('#drawing').boundingBox());
@@ -648,7 +652,7 @@ test('child-facing flow delegates undo without setup or payment confirmation', a
 
 test('reduced-motion snowfall still covers and reveals the unchanged drawing without moving particles', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/');
+  await openSketchbook(page);
   await page.locator('#starter').click();
   const initial = await canvasData(page);
 
@@ -727,19 +731,88 @@ test('voice stop, mute, transcript and a late microphone permission response cle
 });
 
 test('upload, download and fresh page work without an API key', async ({ page }) => {
-  await page.goto('/'); await openTools(page); await page.locator('#starter').click(); const initial = await canvasData(page);
+  await openSketchbook(page); await openTools(page); await page.locator('#starter').click(); const initial = await canvasData(page);
   await page.locator('#file').setInputFiles({ name: 'sketch.png', mimeType: 'image/png', buffer: Buffer.from(initial.split(',')[1], 'base64') });
   await expect(page.locator('#notice')).toContainText('Your picture is ready');
-  const download = page.waitForEvent('download'); await page.locator('#save').click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const download = page.waitForEvent('download'); await page.getByRole('button', { name: 'Download PNG' }).click();
   expect((await download).suggestedFilename()).toBe('my-santas-sleigh.png');
-  await page.locator('#clear').click(); await page.locator('#confirm-clear').click();
+  await page.getByRole('button', { name: 'Close save' }).click();
+  await page.getByRole('button', { name: '+ New', exact: true }).click(); await page.locator('#confirm-clear').click();
   await expect(page.locator('#save')).toBeDisabled(); await page.locator('#undo').click();
   expect(await canvasData(page)).toBe(initial);
 });
 
+test('the picture tutorial appears once and can be reopened on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  const tutorial = page.getByRole('dialog', { name: 'Let’s make a picture!' });
+  await expect(tutorial.getByText('Tap the blue orb')).toBeVisible();
+  await expect(tutorial.getByText('Just draw')).toBeVisible();
+  await expect(tutorial.locator('canvas')).toBeVisible();
+  await tutorial.getByRole('button', { name: 'Let’s go!' }).click();
+  await expect(tutorial).toBeHidden();
+  await page.reload();
+  await expect(tutorial).toBeHidden();
+  await page.getByRole('button', { name: 'How to play' }).click();
+  await expect(tutorial).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tutorial).toBeHidden();
+});
+
+test('Generate image converts the canvas directly without voice or a drawing plan', async ({ page }) => {
+  const calls = [];
+  page.on('request', request => {
+    if (request.method() === 'POST') calls.push(new URL(request.url()).pathname);
+  });
+  await configured(page);
+  const generate = page.getByRole('button', { name: 'Generate image' });
+  await expect(generate).toBeDisabled();
+  await page.locator('#starter').click();
+  const initial = await canvasData(page);
+  const output = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#36a';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL();
+  });
+  await page.route('**/api/convert', route => route.fulfill({ json: { image: output } }));
+  await generate.click();
+  await expect(page.locator('#notice')).toHaveText('Look what you imagined!', { timeout: 15_000 });
+  expect(calls).toEqual(['/api/convert']);
+  expect(await canvasData(page)).not.toBe(initial);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  expect(await canvasData(page)).toBe(initial);
+});
+
+test('gallery save returns a stable link that opens in a fresh browser context', async ({ page, browser }) => {
+  await openSketchbook(page);
+  await expect(page.getByRole('link', { name: 'Gallery' })).toBeVisible();
+  await page.locator('#starter').click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Anyone can see pictures saved to the gallery.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Save to gallery' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Your picture is in the gallery!' })).toBeVisible();
+  const url = await page.getByLabel('Your picture link').inputValue();
+  expect(url).toMatch(/\/pictures\/[a-f0-9]{64}$/);
+  await page.getByRole('button', { name: 'Close save' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByLabel('Your picture link')).toHaveValue(url);
+  const visitor = await browser.newPage();
+  try {
+    await visitor.goto(url);
+    const image = visitor.getByRole('img', { name: 'Artwork saved from Santa’s Sketchbook' });
+    await expect(image).toBeVisible();
+    expect(await image.evaluate(element => element.naturalWidth)).toBe(1536);
+    await visitor.getByRole('link', { name: 'View gallery' }).click();
+    await expect(visitor.locator(`a[href="${new URL(url).pathname}"]`)).toBeVisible();
+  } finally { await visitor.close(); }
+});
+
 test('desktop and mobile layouts fit and produce review screenshots', async ({ page }) => {
   const errors = []; page.on('pageerror', error => errors.push(error.message));
-  await mkdir('artifacts', { recursive: true }); await page.goto('/');
+  await mkdir('artifacts', { recursive: true }); await openSketchbook(page);
   await expect(page.locator('#controls-panel')).toBeVisible();
   await expect(page.locator('#magic')).toHaveCount(0);
   const orb = await page.locator('#voice').boundingBox(), controls = await page.locator('#controls-panel').boundingBox();
@@ -760,7 +833,7 @@ test('desktop and mobile layouts fit and produce review screenshots', async ({ p
 });
 
 test('orb follows a real audio signal, settles during silence and resets on disconnect', async ({ page }) => {
-  await page.goto('/');
+  await openSketchbook(page);
   await page.evaluate(async () => {
     const { AudioOrb } = await import('/voice.js');
     const orb = new AudioOrb(document.getElementById('voice-orb'), { paused: false });

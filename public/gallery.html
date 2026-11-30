@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f7f3">
+  <title>Gallery | Santa’s Sketchbook</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/gallery.js"></script>
+</head>
+<body class="gallery-page">
+  <main class="gallery-content">
+    <a class="gallery-home" href="/">Santa’s Sketchbook</a>
+    <h1 id="gallery-title">Gallery</h1>
+    <p id="gallery-status" role="status">Loading pictures…</p>
+    <ul id="gallery-grid" class="gallery-grid" aria-label="Saved pictures" hidden></ul>
+    <button id="gallery-more" class="small-button" type="button" hidden>Show more pictures</button>
+    <section id="gallery-picture" aria-labelledby="gallery-title" hidden>
+      <img id="saved-image" alt="Artwork saved from Santa’s Sketchbook" width="1536" height="1024" hidden>
+      <div class="share-actions"><a href="/gallery">View gallery</a><a id="download-saved" download="santas-sketchbook.png" hidden>Download PNG</a></div>
+    </section>
+  </main>
+</body>
+</html>

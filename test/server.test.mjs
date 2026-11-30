@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 import { createApp } from '../server.mjs';
 import { createOpenAI } from '../lib/openai.mjs';
 import { canvasLayout } from '../lib/canvas-layout.mjs';
@@ -80,6 +84,55 @@ test('site passcode protects both the page and API and throttles failed attempts
   const limited = await fetch(origin + '/api/config', { headers: basic('test-code') });
   assert.equal(limited.status, 429);
   assert.ok(Number(limited.headers.get('retry-after')) > 0);
+});
+
+test('gallery reads are public and saves require the existing write credentials', async t => {
+  const galleryDirectory = await mkdtemp(join(tmpdir(), 'sketchbook-gallery-'));
+  const options = { getConfig: () => config, sitePasscode: 'test-code', csrfToken: 'test-token', galleryDirectory };
+  async function startServer() {
+    const server = createApp(options);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    return { origin: `http://127.0.0.1:${server.address().port}`, close: () => new Promise(resolve => server.close(resolve)) };
+  }
+  let server = await startServer();
+  t.after(async () => { await server.close(); await rm(galleryDirectory, { recursive: true, force: true }); });
+  const chunk = (type, data) => {
+    const result = Buffer.alloc(12 + data.length);
+    result.writeUInt32BE(data.length);
+    result.write(type, 4);
+    data.copy(result, 8);
+    result.writeUInt32BE(crc32(result.subarray(4, -4)), result.length - 4);
+    return result;
+  };
+  const header = Buffer.alloc(13);
+  bytes.copy(header, 0, 16, 24);
+  header[8] = 8; header[9] = 2;
+  const base = [bytes.subarray(0, 8), chunk('IHDR', header)];
+  const raster = [chunk('IDAT', deflateSync(Buffer.alloc((1536 * 3 + 1) * 1024))), chunk('IEND', Buffer.alloc(0))];
+  const png = Buffer.concat([...base, chunk('tEXt', Buffer.from('test\0private metadata')), ...raster]);
+  const headers = { Origin: server.origin, 'Content-Type': 'application/json', 'X-Sketchbook-Token': 'test-token' };
+  const save = (headers, image) => fetch(server.origin + '/api/pictures', {
+    method: 'POST', headers, body: JSON.stringify({ image }),
+  });
+  const data = `data:image/png;base64,${png.toString('base64')}`;
+  assert.equal((await save(headers, data)).status, 401);
+  headers.Authorization = 'Basic ' + Buffer.from('santa:test-code').toString('base64');
+  assert.equal((await save({ ...headers, Origin: 'https://example.com' }, data)).status, 403);
+  assert.equal((await save(headers, image)).status, 400);
+  const first = await save(headers, data);
+  assert.equal(first.status, 200);
+  const { url } = await first.json();
+  assert.equal((await (await save(headers, data)).json()).url, url);
+  await server.close();
+  server = await startServer();
+  const id = url.split('/').at(-1);
+  const get = path => fetch(server.origin + path);
+  assert.equal((await get('/')).status, 401);
+  for (const path of ['/gallery', url, '/app.css', '/gallery.js']) assert.equal((await get(path)).status, 200);
+  assert.deepEqual(await (await get('/api/pictures')).json(), { pictures: [id], next: null });
+  const stored = await get(`/api/pictures/${id}.png`);
+  assert.equal(stored.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await stored.arrayBuffer()), Buffer.concat([...base, ...raster]));
 });
 
 test('hosted mode accepts only the configured HTTPS host and origin', async t => {

@@ -51,7 +51,8 @@ $('drawing').addEventListener('pointermove', event => {
 
 function refreshDrawing() {
   $('undo').disabled = busy || !board.history.length;
-  $('save').disabled = busy || !board.hasContent;
+  $('save').disabled = busy || Boolean(operation) || !board.hasContent;
+  $('generate').disabled = busy || Boolean(operation) || !board.hasContent;
   if (sceneRevision >= 0 && sceneRevision !== board.revision) {
     sceneRevision = -1;
     voice.canvasContext({ observation: 'The canvas has changed since the last picture check. Previous visual details may be out of date.', uncertainty: '', plan: [], suggestion: '' });
@@ -135,6 +136,7 @@ async function refreshConfig() {
   if (!response.ok) throw new Error('The sketchbook could not connect. Try again in a moment.');
   config = await response.json();
   $('chat-send').disabled = !config.configured;
+  $('gallery-link').hidden = !config.galleryConfigured;
 }
 async function ensureAI() {
   try { await refreshConfig(); }
@@ -331,12 +333,76 @@ $('confirm-clear').addEventListener('click', () => {
   board.clear(); $('clear-dialog').close(); notice('A fresh page for your next big idea.');
   voice.context('The participant cleared their canvas and is starting a new drawing. Ask what they would like to change.');
 });
-$('save').addEventListener('click', () => {
-  if (!board.hasContent || busy) return;
+$('download-picture').addEventListener('click', () => {
   const link = document.createElement('a'); link.href = board.export(); link.download = 'my-santas-sleigh.png'; link.click();
 });
 
-async function handleDelegation(id, typed = false) {
+let publishedPicture;
+$('save').addEventListener('click', () => {
+  if (!board.hasContent || busy || operation) return;
+  const link = publishedPicture?.revision === board.revision ? publishedPicture.link : '';
+  $('save-status').textContent = '';
+  $('share-picture').hidden = !link;
+  $('save-public').hidden = Boolean(link) || !config?.galleryConfigured;
+  if (link) showPictureLink(link);
+  $('save-dialog').showModal();
+});
+function showPictureLink(link) {
+  $('save-public').hidden = true;
+  $('share-picture').hidden = false;
+  $('picture-link').value = link;
+  $('view-picture').href = link;
+}
+$('publish-picture').addEventListener('click', async () => {
+  const button = $('publish-picture');
+  if (button.disabled || busy || !board.hasContent || operation) return;
+  const revision = board.revision;
+  button.disabled = true;
+  $('save-status').textContent = 'Saving your picture…';
+  try {
+    const result = await post('/api/pictures', { image: board.export() }, AbortSignal.timeout(30_000));
+    const link = new URL(result.url, location.origin).href;
+    publishedPicture = { revision, link };
+    if ($('save-dialog').open && board.revision === revision) {
+      showPictureLink(link);
+      $('save-status').textContent = 'Your picture is in the gallery!';
+    }
+  } catch (error) {
+    $('save-status').textContent = error.message || 'The picture could not be saved. Try again.';
+  } finally {
+    button.disabled = false;
+  }
+});
+$('copy-picture').addEventListener('click', async () => {
+  const field = $('picture-link');
+  try {
+    await navigator.clipboard.writeText(field.value);
+    $('save-status').textContent = 'Link copied!';
+  } catch {
+    field.focus();
+    field.select();
+    $('save-status').textContent = 'The link is selected. Copy it from the box above.';
+  }
+});
+
+const tutorial = $('tutorial-dialog');
+const tutorialKey = 'sketchbook-tutorial-seen';
+const illustration = new Drawing($('tutorial-picture'), () => {});
+function openTutorial() {
+  tutorial.showModal();
+  illustration.resize();
+  illustration.starter();
+}
+$('tutorial-button').addEventListener('click', openTutorial);
+tutorial.addEventListener('close', () => {
+  try { localStorage.setItem(tutorialKey, 'yes'); } catch { /* The tutorial can still be reopened. */ }
+});
+try {
+  if (!localStorage.getItem(tutorialKey)) openTutorial();
+} catch { openTutorial(); }
+
+$('generate').addEventListener('click', () => handleDelegation(undefined, false, true));
+async function handleDelegation(id, typed = false, generate = false) {
   if (operation) {
     logEvent('delegation.ignored', { reason: 'action_in_progress', action: operation.id });
     if (!typed) voice.context('The sketchbook is still working on the previous request. Let it finish. The participant can cancel using Stop.', id);
@@ -349,32 +415,35 @@ async function handleDelegation(id, typed = false) {
     return;
   }
   const op = { controller: new AbortController(), generation: voice.generation, id: ++nextActionId, typed };
-  operation = op; voice.setDrawingInProgress(true);
+  operation = op; voice.setDrawingInProgress(true); refreshDrawing();
   clearTimeout(assessmentTimer); $('stop-action').hidden = false; $('chat-stop').hidden = false;
   const stage = (name, message, details) => {
     op.stage = name;
-    logEvent('delegation.stage', { action: op.id, stage: name, source: typed ? 'chat' : 'voice', ...details });
+    logEvent('delegation.stage', { action: op.id, stage: name, source: generate ? 'button' : typed ? 'chat' : 'voice', ...details });
     showProgress(message);
   };
   stage('waiting_for_request', 'Our friend is getting ready…');
   const signal = AbortSignal.any([op.controller.signal, AbortSignal.timeout(260_000)]);
   const report = (message, chatReply = message) => {
     if (typed) addChat('Santa’s little helper', chatReply, { source: 'typed' });
-    else if (voice.generation === op.generation) voice.context(message, id);
+    else if (!generate && voice.generation === op.generation) voice.context(message, id);
   };
   try {
     // The final transcript fragment can arrive just after the delegation event.
-    if (!typed) await new Promise(resolve => setTimeout(resolve, 350));
+    if (generate) {
+      await refreshConfig();
+      if (!(config.imageConfigured ?? config.configured)) throw new Error('Image generation is unavailable right now. You can keep drawing.');
+    } else if (!typed) await new Promise(resolve => setTimeout(resolve, 350));
     signal.throwIfAborted();
     const turns = transcript.filter(item => item.session === transcriptSession);
     const latest = turns.findLast(item => item.speaker === 'You' && item.source === (typed ? 'typed' : 'voice'));
     const turnKey = latest && `${transcriptSession}:${latest.start}:${latest.end}:${latest.text}`;
-    if (!latest || (!typed && (Date.now() - latest.received > 15000 || turnKey === lastHandledTurn))) {
+    if (!generate && (!latest || (!typed && (Date.now() - latest.received > 15000 || turnKey === lastHandledTurn)))) {
       logEvent('delegation.ignored', { action: op.id, reason: turnKey === lastHandledTurn ? 'duplicate_turn' : 'no_recent_speech' });
       report('No new participant request was received. Ask them what they would like you to do.'); return;
     }
-    if (!typed) lastHandledTurn = turnKey;
-    const conversation = transcriptText(), latestRequest = latest.text.slice(-1000);
+    if (!generate && !typed) lastHandledTurn = turnKey;
+    const conversation = transcriptText(), latestRequest = latest?.text.slice(-1000);
     if (assessmentRequest) stage('waiting_for_assessment', 'Our friend is looking at your drawing…');
     await waitForAssessment(signal);
     signal.throwIfAborted();
@@ -385,10 +454,10 @@ async function handleDelegation(id, typed = false) {
         new Error('Your drawing changed while Santa’s little helper was thinking. Nothing was added; ask again when you are ready.'),
         { code: 'canvas_changed' });
     };
-    stage('planning', 'Our friend is planning your picture…', { revision: snapshot.revision });
     const context = { ...snapshot, snapshot: true, conversation, latestRequest, exclusions, scene: sceneRevision === snapshot.revision ? scene : null };
-    let plan, repair = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let plan = generate ? { action: 'convert' } : null, repair = null;
+    if (!generate) stage('planning', 'Our friend is planning your picture…', { revision: snapshot.revision });
+    for (let attempt = 0; !generate && attempt < 2; attempt++) {
       plan = await post('/api/draw', { ...context, pointer: lastPointer, repair }, signal);
       logEvent('delegation.plan_received', { action: op.id, plan: plan.action, attempt: attempt + 1 });
       assertCurrent();

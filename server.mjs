@@ -1,17 +1,19 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readConfig } from './lib/config.mjs';
 import { AppError, createOpenAI } from './lib/openai.mjs';
 import { reviewReasons, validateScene } from './lib/scene.mjs';
 import { createCodex } from './lib/codex.mjs';
 import { validateDrawingPlan } from './lib/drawing-agent.mjs';
+import { createGallery, galleryPng, pictureIdPattern } from './lib/gallery.mjs';
 
 const publicRoot = new URL('./public/', import.meta.url);
 const staticFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.css', ['app.css', 'text/css; charset=utf-8']],
+  ['/gallery.js', ['gallery.js', 'text/javascript; charset=utf-8']],
   ...['app', 'drawing', 'voice', 'snow'].map(name => [`/${name}.js`, [`${name}.js`, 'text/javascript; charset=utf-8']]),
 ]);
 
@@ -84,12 +86,13 @@ function validateCanvasContext(body, requireRevision = false) {
 }
 
 export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFactory = createCodex,
-  publicOrigin, csrfToken = randomBytes(32).toString('hex'), sitePasscode } = {}) {
+  publicOrigin, csrfToken = randomBytes(32).toString('hex'), sitePasscode, galleryDirectory } = {}) {
   const hostedUrl = publicOrigin ? new URL(publicOrigin) : null;
   if (hostedUrl && (hostedUrl.protocol !== 'https:' || hostedUrl.origin !== publicOrigin)) {
     throw new Error('PUBLIC_ORIGIN must be an HTTPS origin without a trailing slash.');
   }
   const token = Buffer.from(csrfToken);
+  const gallery = galleryDirectory ? createGallery(galleryDirectory) : null;
   const digest = value => createHash('sha256').update(value).digest();
   const siteCredential = sitePasscode ? digest(Buffer.from(`santa:${sitePasscode}`).toString('base64')) : null;
   const loginWindow = 5 * 60_000;
@@ -115,7 +118,14 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
       const host = request.headers.host;
       const allowedHosts = hostedUrl ? [hostedUrl.host] : [`localhost:${port}`, `127.0.0.1:${port}`];
       if (!allowedHosts.includes(host)) throw new AppError(403, 'Unexpected request host.');
-      if (siteCredential) {
+      const origin = hostedUrl?.origin ?? `http://${host}`;
+      const url = new URL(request.url, origin);
+      const { pathname } = url;
+      const picturePage = /^\/pictures\/([a-f0-9]{64})$/.exec(pathname);
+      const pictureImage = /^\/api\/pictures\/([a-f0-9]{64})\.png$/.exec(pathname);
+      const publicRead = request.method === 'GET' && (picturePage || pictureImage
+        || ['/gallery', '/api/pictures', '/gallery.js', '/app.css'].includes(pathname));
+      if (siteCredential && !publicRead) {
         const now = Date.now();
         if (now >= loginWindowEnds) { loginWindowEnds = now + loginWindow; failedLogins = 0; }
         if (failedLogins >= failedLoginLimit) {
@@ -130,8 +140,20 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
           throw new AppError(401, 'Enter the sketchbook username and passcode.');
         }
       }
-      const origin = hostedUrl?.origin ?? `http://${host}`;
-      const pathname = new URL(request.url, origin).pathname;
+      if (publicRead && (picturePage || pictureImage || pathname === '/gallery' || pathname === '/api/pictures')) {
+        if (!gallery) throw new AppError(404, 'The gallery is unavailable.');
+        if (pathname === '/api/pictures') {
+          const after = url.searchParams.get('after');
+          if (after !== null && !pictureIdPattern.test(after)) throw new AppError(400, 'Invalid gallery page.');
+          json(200, await gallery.list(after)); return;
+        }
+        if (pictureImage) {
+          const image = await gallery.read(pictureImage[1]);
+          response.writeHead(200, { 'Content-Type': 'image/png' }); response.end(image); return;
+        }
+        const page = await readFile(new URL('gallery.html', publicRoot));
+        response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); response.end(page); return;
+      }
       if (request.method === 'GET' && staticFiles.has(pathname)) {
         const [name, type] = staticFiles.get(pathname);
         const file = await readFile(new URL(name, publicRoot));
@@ -145,12 +167,14 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
           ? Boolean(config.foundryEndpoint && config.liveModel) : Boolean(config.apiKey);
         const configured = config.backend === 'foundry'
           ? Boolean(config.foundryEndpoint && (config.liveModel || config.drawingModel)) : demo || voiceConfigured;
-        json(200, { configured, voiceConfigured, csrfToken,
+        const imageConfigured = config.backend === 'foundry'
+          ? Boolean(config.foundryEndpoint && config.imageDeployment) : demo || Boolean(config.apiKey);
+        json(200, { configured, voiceConfigured, imageConfigured, galleryConfigured: Boolean(gallery), csrfToken,
           backend: config.backend ?? 'openai', liveModel: config.liveModel,
           imageModel: demo ? 'Codex native image generation' : config.imageModel,
           drawingModel: config.drawingModel ?? 'gpt-6.1-terra' }); return;
       }
-      if (request.method !== 'POST' || !['/api/session', '/api/convert', '/api/draw', '/api/assess', '/api/review'].includes(pathname)) throw new AppError(404, 'Not found.');
+      if (request.method !== 'POST' || !['/api/session', '/api/convert', '/api/draw', '/api/assess', '/api/review', '/api/pictures'].includes(pathname)) throw new AppError(404, 'Not found.');
       if (request.headers.origin !== origin) throw new AppError(403, 'Unexpected request origin.');
       const supplied = Buffer.from(request.headers['x-sketchbook-token'] || '');
       if (supplied.length !== token.length || !timingSafeEqual(supplied, token)) throw new AppError(403, 'Reload the page and try again.');
@@ -169,6 +193,12 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
       });
       const canvasPair = pathname === '/api/review' || pathname === '/api/draw';
       const body = await readJson(request, pathname === '/api/session' ? 70_000 : canvasPair ? 18_100_000 : 9_100_000);
+      if (pathname === '/api/pictures') {
+        if (!gallery) throw new AppError(404, 'The gallery is unavailable. You can still download your picture.');
+        if (!validPng(body.image)) throw new AppError(400, 'Please submit a picture from the drawing canvas.');
+        const id = await gallery.save(galleryPng(Buffer.from(body.image.slice(22), 'base64')));
+        json(200, { url: `/pictures/${id}` }); return;
+      }
       const config = getConfig();
       const provider = config.backend === 'codex' && pathname !== '/api/session'
         ? codexProvider(config) : createOpenAI(config, fetchImpl, undefined, logRequest);
@@ -231,8 +261,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const publicOrigin = process.env.PUBLIC_ORIGIN;
   const csrfToken = process.env.SKETCHBOOK_CSRF_TOKEN || undefined;
   const sitePasscode = process.env.SKETCHBOOK_SITE_PASSCODE;
+  const galleryDirectory = process.env.SKETCHBOOK_GALLERY_DIRECTORY ||
+    (publicOrigin ? undefined : fileURLToPath(new URL('./artifacts/gallery', import.meta.url)));
   if (publicOrigin && config.backend === 'foundry' && !sitePasscode) throw new Error('Hosted Foundry requires SKETCHBOOK_SITE_PASSCODE.');
-  createApp({ publicOrigin, csrfToken, sitePasscode }).listen(config.port, publicOrigin ? '0.0.0.0' : '127.0.0.1', () => {
+  createApp({ publicOrigin, csrfToken, sitePasscode, galleryDirectory }).listen(config.port, publicOrigin ? '0.0.0.0' : '127.0.0.1', () => {
     console.log(`Santa's Sketchbook: ${publicOrigin ?? `http://localhost:${config.port}`}`);
     if (config.backend === 'codex') console.log('Codex demo: helper and images use the existing ChatGPT login. Voice still uses the OpenAI API.');
     if (config.backend === 'foundry') console.log('Foundry mode: uses Azure CLI sign-in locally and managed identity in Azure.');

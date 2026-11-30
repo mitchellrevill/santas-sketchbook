@@ -13,6 +13,8 @@ param csrfToken string = ''
 @secure()
 param sitePasscode string = ''
 param enableHostedFoundry bool = false
+@description('Name of an existing read/write Azure Files storage registration on the Container Apps environment.')
+param galleryStorageName string = ''
 param voiceModelName string = 'gpt-live-1'
 @description('Azure catalogue version. Empty skips the voice model deployment.')
 param voiceModelVersion string = '2026-09-10'
@@ -37,6 +39,7 @@ module stack 'sketchbook.bicep' = {
     csrfToken: csrfToken
     sitePasscode: sitePasscode
     enableHostedFoundry: enableHostedFoundry
+    galleryStorageName: galleryStorageName
     voiceModelName: voiceModelName
     voiceModelVersion: voiceModelVersion
     voiceCapacity: voiceCapacity

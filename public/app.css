@@ -47,10 +47,9 @@ button svg { pointer-events: none; }
 .thickness-panel { position: absolute; bottom: 46px; left: 0; width: 180px; background: white; padding: 16px; border-radius: 13px; box-shadow: 0 8px 32px #233a2520; border: 1px solid var(--line); }
 .thickness-panel label { font-size: 11px; display: flex; justify-content: space-between; margin-bottom: 10px; }
 .thickness-panel input { width: 100%; accent-color: var(--green); }
-.page-actions { display: flex; gap: 7px; align-items: center; float: right; }
+.page-actions { display: flex; gap: 7px; align-items: center; justify-content: center; flex-wrap: wrap; margin-top: 5px; }
 .magic-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--green); color: #fff; border-radius: 12px; padding: 11px 16px; font-size: 12px; }
-.page-actions .magic-button { flex: 1; }
-.extra-actions { display: flex; gap: 12px; justify-content: space-between; padding: 0 8px; }
+.extra-actions { display: flex; gap: 4px 14px; justify-content: center; flex-wrap: wrap; padding: 0 8px; }
 .text-button { font-size: 11px; padding: 9px 0; color: #7d897e; }
 .connection-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #c5a36f; margin-left: 4px; }
 .connection-dot.ready { background: #6b9477; }
@@ -99,3 +98,25 @@ dialog{border:1px solid #e0e5d9;border-radius:22px;padding:36px;width:min(480px,
 .snow-overlay.at-lake .snow-fog { opacity: 0; transition: opacity 1.2s; }
 .snow-overlay.at-lake .snow-message { justify-content: flex-start; padding-top: 12vh; color: #f0fcff; text-shadow: 0 2px 8px #163854; }
 @media(prefers-reduced-motion: reduce) { .snow-overlay.at-lake canvas { display: block; } }
+
+.tutorial-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tutorial-options > div { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: white; }
+.tutorial-options h3 { font-size: 14px; margin: 12px 10px 4px; }
+.tutorial-options p { margin: 0 10px 12px; line-height: 1.45; }
+.tutorial-picture { position: relative; display: grid; place-items: center; height: 104px; overflow: hidden; }
+.tutorial-voice { background: #edf6fa; }
+.tutorial-tap { position: absolute; top: 52%; left: 54%; font-size: 29px; }
+.tutorial-draw { background: #f7eee1; }
+.tutorial-draw canvas { width: 86%; height: 80px; border-radius: 6px; transform: rotate(-4deg); pointer-events: none; }
+.tutorial-draw svg { position: absolute; right: 12%; bottom: 12%; width: 28px; height: 28px; color: #36584b; filter: drop-shadow(0 0 2px white); }
+#picture-link { display: block; width: 100%; padding: 9px; margin: 6px 0 10px; border: 1px solid var(--line); border-radius: 8px; }
+.share-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.share-actions a, .gallery-home { color: var(--green); }
+.gallery-page { overflow: auto; background: #f8f7f3; }
+.gallery-content { width: min(100% - 36px, 960px); margin: 40px auto; }
+.gallery-content h1 { font: normal clamp(32px, 6vw, 52px) Georgia; margin: 14px 0 20px; }
+#gallery-status:empty { display: none; }
+.gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 16px; margin: 20px 0; padding: 0; list-style: none; }
+.gallery-grid a { display: block; }
+.gallery-grid img, #saved-image { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: contain; border: 1px solid var(--line); border-radius: 14px; background: white; }
+#saved-image { max-width: 800px; margin-bottom: 18px; }

@@ -32,3 +32,20 @@ AZURE_OPENAI_IMAGE_DEPLOYMENT=gpt-image-2.5-flare
 ```
 
 Use the actual voice and image deployment names from the Foundry outputs. Start the app and check that `/api/config` reports `foundry` and the expected model names. Use a synthetic sketch and an adult voice to check a microphone connection, a delegated drawing, an image edit, Undo and Stop. The hosted app uses its managed identity for all three Foundry models. [GPT-Live WebRTC API](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/gpt-live-webrtc) · [Azure Responses API](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses) · [Azure image edits API](https://learn.microsoft.com/en-us/azure/foundry/reference/rest/images-create-image-edit-multipart-images-create-image-edit-json)
+
+## Gallery storage
+
+For the hosted public gallery, register a read/write SMB Azure Files share on
+the Container Apps environment and pass the registration name as
+`galleryStorageName` when deploying. The share must be writable by the app's
+container user. The template mounts it at `/mnt/sketchbook-gallery` so picture
+links survive revision changes and scale-to-zero. With an empty name, the
+hosted sketchbook offers PNG downloads. For local development, the server
+saves to `artifacts/gallery` by default.
+
+Gallery pages and individual saved pictures are public. Creating pictures
+keeps the sketchbook's existing write protections, including its passcode
+when configured. Each saved picture is a single PNG. Remove that PNG from
+the share to remove it from the gallery and disable its link.
+
+[Configure an Azure Files mount in Container Apps](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts)
