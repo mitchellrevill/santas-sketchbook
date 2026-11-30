@@ -2,7 +2,7 @@ export class Drawing {
   constructor(canvas, onChange) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.onChange = onChange;
     this.colour = '#be4147'; this.thickness = 8; this.tool = 'pen'; this.locked = false;
-    this.hasContent = false; this.history = []; this.pointer = null; this.revision = 0;
+    this.hasContent = false; this.generated = false; this.history = []; this.pointer = null; this.revision = 0;
     this.resize();
     this.white();
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -29,8 +29,11 @@ export class Drawing {
     if (this.hasContent) this.paint(copy);
     this.revision++;
   }
+  capture() {
+    return { image: this.ctx.getImageData(0, 0, this.canvas.width, this.canvas.height), hasContent: this.hasContent, generated: this.generated };
+  }
   snapshot() {
-    this.history.push({ image: this.ctx.getImageData(0, 0, this.canvas.width, this.canvas.height), hasContent: this.hasContent });
+    this.history.push(this.capture());
     if (this.history.length > 8) this.history.shift();
   }
   position(event) {
@@ -103,11 +106,11 @@ export class Drawing {
       const copy = document.createElement('canvas'); copy.width = previous.image.width; copy.height = previous.image.height;
       copy.getContext('2d').putImageData(previous.image, 0, 0); this.white(); this.paint(copy);
     }
-    this.hasContent = previous.hasContent; this.changed();
+    this.hasContent = previous.hasContent; this.generated = previous.generated; this.changed();
   }
   clear() {
     if (this.locked) return;
-    this.snapshot(); this.white(); this.hasContent = false; this.changed();
+    this.snapshot(); this.white(); this.hasContent = false; this.generated = false; this.changed();
   }
   export() {
     const output = document.createElement('canvas'); output.width = 1536; output.height = 1024;
@@ -189,10 +192,10 @@ export class Drawing {
     if (!image.naturalWidth || !image.naturalHeight) throw new Error('That picture could not be opened.');
     return image;
   }
-  replace(image) {
+  replace(image, { generated = false } = {}) {
     this.snapshot(); this.white();
     this.paint(image);
-    this.hasContent = true; this.changed();
+    this.hasContent = true; this.generated = generated; this.changed();
   }
   async upload(file) {
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Choose a PNG, JPEG or WebP picture.');
@@ -228,7 +231,7 @@ export class Drawing {
     path('M351 380 L358 398 L380 405 L360 414 L354 435 L347 413 L328 405 L347 397 M1002 296 L1009 312 L1028 317 L1010 324 L1005 343 L997 325 L978 319 L997 312', '#d6ba73', 5);
     path('M329 823 Q630 850 1104 808', '#d5ddd3', 4);
     ctx.restore();
-    this.hasContent = true; this.changed();
+    this.hasContent = true; this.generated = false; this.changed();
   }
 }
 
@@ -314,7 +317,7 @@ export class DrawingCursor {
   draw(strokes, signal, lettering = []) {
     signal.throwIfAborted();
     const board = this.board, canvas = board.canvas, ctx = board.ctx;
-    const before = { image: ctx.getImageData(0, 0, canvas.width, canvas.height), hasContent: board.hasContent };
+    const before = board.capture();
     const bounds = canvas.getBoundingClientRect();
     const labels = lettering.map(label => layoutLettering(ctx, label, canvas.width, canvas.height));
     const segments = strokes.flatMap(stroke => {

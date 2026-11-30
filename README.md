@@ -45,13 +45,11 @@ Stop the server and use `npm start` to return to the normal API backend. Alterna
 
 ## Use the prototype
 
-1. Draw anywhere on the page with a mouse, finger or pen. Use the controls beneath the orb for colours, thickness, image upload or **Start with a sleigh**. Uploads fit the canvas without cropping; they replace its contents and can be undone.
+1. Draw anywhere on the page with a mouse, finger or pen. Use the labelled controls beneath the orb to pick a colour, change pen thickness or add a picture. Uploads fit the canvas without cropping and can be undone.
 2. Tap the blue orb to start a conversation. Tap **Microphone** once to turn it on and again to turn it off. You can also use Space or Enter on the focused button. **Settings** offers hands-free mode. Open **Chat** to type questions and drawing requests without a microphone.
 3. Ask **“Draw a little man here”** to delegate a sketch. The helper checks a preview before a visible pen cursor draws the accepted strokes. Accepted work continues when voice ends or a repeat request arrives. Changing or resizing the canvas can make the plan stale. **Stop** cancels work and rolls back partial drawing. Completed sketches undo in one step.
-4. Ask **“Turn this into a photo”** to start the snowy transformation. The current canvas, notes and selected conversation accompany an explicit request. Controls lock during conversion and the returned picture is decoded before it replaces the sketch. **Chat → Picture notes** lets you add notes or exclude the conversation from the image request.
-5. Draw on the result, discuss another change and submit again. **Undo** retains up to eight prior canvas states. **Save picture** downloads a PNG.
-
-The snowfall under **Visit the ice floes** is only an animation preview. It does not generate or replace a picture and uses no credits. The starter sketch is a hand-coded drawing, not an AI result.
+4. Tap **Generate image** or ask the helper to turn your drawing into a photo. Snowfall plays while the new picture is being made and checked. Open **Chat → Picture notes** to add notes or exclude the conversation from the image request.
+5. Draw on the result, generate again or ask the helper for another change. **Undo** retains up to eight prior canvas states. **Save** lets you download a PNG or save to the gallery when it is available.
 
 The bucket tool fills a connected area using the selected colour and supports Undo. The agent can also draw closed shapes with solid palette fills; filled shapes are previewed and checked before being drawn, and the whole delegated drawing can be undone in one step.
 

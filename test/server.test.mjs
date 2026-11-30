@@ -166,6 +166,7 @@ test('Codex demo routes drawing and images to Codex while voice retains the Open
     status: async () => ({ connected: true }),
     draw: async () => { calls.push('codex-draw'); return drawingPlan; },
     convert: async () => { calls.push('codex-image'); return { image }; },
+    checkImage: async candidate => { assert.equal(candidate, image); calls.push('codex-image-check'); return { verdict: 'safe' }; },
     close: () => { closed = true; },
   };
   const server = createApp({ getConfig: () => ({ ...config, backend: 'codex' }), codexFactory: () => codex,
@@ -186,7 +187,7 @@ test('Codex demo routes drawing and images to Codex while voice retains the Open
   assert.equal((await post('/api/draw', drawPayload)).status, 200);
   assert.equal((await post('/api/convert', payload)).status, 200);
   assert.equal((await post('/api/session', { adultTest: true, sdp: 'v=0\r\n' })).status, 201);
-  assert.deepEqual(calls, ['codex-draw', 'codex-image', 'https://api.openai.com/v1/live/sessions']);
+  assert.deepEqual(calls, ['codex-draw', 'codex-image', 'codex-image-check', 'https://api.openai.com/v1/live/sessions']);
   server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   assert.equal(closed, true);
 });
@@ -449,19 +450,46 @@ test('missing credentials return actionable setup information without contacting
   assert.equal((await response.json()).code, 'key_missing'); assert.equal(calls, 0);
 });
 
-test('conversion uses image edits with the supplied canvas, notes and chosen model', async t => {
-  let received;
+test('conversion checks the generated image before returning it', async t => {
+  let received, checked;
   const { post } = await app(t, async (url, options) => {
+    if (url.endsWith('/responses')) {
+      checked = JSON.parse(options.body);
+      return visualResponse('judge_child_safe_picture', { verdict: 'safe' });
+    }
     received = { url, ...JSON.parse(options.body), authorization: options.headers.Authorization };
-    return Response.json({ data: [{ b64_json: 'generated-image' }] });
+    return Response.json({ data: [{ b64_json: snapshotImage.slice(22) }] });
   });
   const response = await post('/api/convert', payload); assert.equal(response.status, 200);
   assert.equal(received.url, 'https://api.openai.com/v1/images/edits');
   assert.equal(received.model, 'gpt-image-2'); assert.equal(received.images[0].image_url, image);
   assert.match(received.prompt, /Golden runners/); assert.match(received.prompt, /A red sleigh please/);
+  assert.match(received.prompt, /Interpret ambiguous marks in the friendliest plausible way/);
   assert.equal(received.moderation, 'auto'); assert.equal(received.n, 1);
   assert.equal(received.input_fidelity, undefined);
-  assert.equal((await response.json()).image, 'data:image/png;base64,generated-image');
+  assert.equal(checked.store, false);
+  const submitted = checked.input.find(item => item.role === 'user').content;
+  assert.equal(submitted[1].image_url, snapshotImage);
+  assert.ok(!submitted[0].text.includes(payload.conversation));
+  assert.equal((await response.json()).image, snapshotImage);
+});
+
+test('conversion withholds unsuitable, uncertain and unavailable results', async t => {
+  for (const [check, status, code] of [
+    [() => visualResponse('judge_child_safe_picture', { verdict: 'unsuitable' }), 422, 'moderation_blocked'],
+    [() => visualResponse('judge_child_safe_picture', { verdict: 'unsure' }), 503, 'picture_safety_unavailable'],
+    [() => visualResponse('judge_child_safe_picture', { verdict: true }), 503, 'picture_safety_unavailable'],
+    [() => { throw new Error('checker offline'); }, 503, 'picture_safety_unavailable'],
+    [() => Response.json({ error: { code: 'content_policy_violation' } }, { status: 400 }), 422, 'moderation_blocked'],
+  ]) {
+    const { post } = await app(t, async url => url.endsWith('/responses') ? check() : Response.json({ data: [{ b64_json: snapshotImage.slice(22) }] }));
+    const response = await post('/api/convert', payload);
+    assert.equal(response.status, status);
+    const body = await response.json();
+    assert.equal(body.code, code);
+    assert.match(body.error, /Your drawing is still here/);
+    assert.equal(body.image, undefined);
+  }
 });
 
 test('live setup uses GPT-Live WebRTC and returns only connection information', async t => {
@@ -475,7 +503,7 @@ test('live setup uses GPT-Live WebRTC and returns only connection information', 
   assert.equal(received.session.model, 'gpt-live-1.1'); assert.equal(received.session.store, false);
   assert.equal(received.transport.type, 'webrtc'); assert.equal(received.session.audio.format, undefined);
   assert.match(received.session.instructions, /You cannot directly see the canvas/);
-  assert.match(received.session.instructions, /There is no generate button/);
+  assert.match(received.session.instructions, /press Generate image again/);
   assert.equal(received.session.delegation.type, 'client');
   assert.deepEqual(await response.json(), { session: { id: 'live_test' }, transport: { type: 'webrtc', sdp: 'answer' } });
 });
@@ -512,7 +540,11 @@ test('credit exhaustion, spending limits and temporary rate limits retain distin
 test('a second conversion is refused while the first is in progress', async t => {
   let complete, entered;
   const started = new Promise(resolve => { entered = resolve; });
-  const { post } = await app(t, async () => { entered(); return new Promise(resolve => { complete = () => resolve(Response.json({ data: [{ b64_json: 'result' }] })); }); });
+  const { post } = await app(t, async url => {
+    if (url.endsWith('/images/edits')) return Response.json({ data: [{ b64_json: snapshotImage.slice(22) }] });
+    entered();
+    return new Promise(resolve => { complete = () => resolve(visualResponse('judge_child_safe_picture', { verdict: 'safe' })); });
+  });
   const first = post('/api/convert', payload); await started;
   assert.equal((await post('/api/convert', payload)).status, 429);
   complete(); assert.equal((await first).status, 200);

@@ -52,6 +52,12 @@ async function configured(page, backend = 'openai', tapToTalk = false) {
   await openTools(page);
 }
 async function canvasData(page) { return page.locator('#drawing').evaluate(canvas => canvas.toDataURL()); }
+async function drawTestStroke(page) {
+  await page.mouse.move(65, 60);
+  await page.mouse.down();
+  await page.mouse.move(128, 95, { steps: 4 });
+  await page.mouse.up();
+}
 
 test('tap to talk starts muted and toggles the microphone without closing voice', async ({ page }) => {
   await mockVoice(page);
@@ -87,6 +93,7 @@ test('tap to talk starts muted and toggles the microphone without closing voice'
 });
 
 test('Foundry chat replies without a microphone and debug logs contain no chat text', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 });
   await configured(page, 'foundry');
   const chat = 'Would a purple reindeer be funny?';
   let calls = 0;
@@ -97,9 +104,18 @@ test('Foundry chat replies without a microphone and debug logs contain no chat t
       json: { action: 'none', message: 'Try a purple reindeer with yellow spots!', strokes: [] } });
   });
   await page.getByRole('button', { name: 'Chat' }).click();
-  await page.getByRole('textbox', { name: 'Message Santa’s little helper' }).fill(chat);
-  await page.getByRole('button', { name: 'Send' }).click();
+  const composer = page.getByRole('textbox', { name: 'Message Santa’s little helper' });
+  const send = page.getByRole('button', { name: 'Send' });
+  await expect(page.getByText('What shall we draw?')).toBeVisible();
+  await expect(composer).toBeInViewport();
+  await expect(send).toBeInViewport();
+  await expect(send).toBeDisabled();
+  await composer.fill(chat);
+  await send.click();
   await expect(page.locator('#transcript')).toContainText('Try a purple reindeer with yellow spots!');
+  await expect(page.getByText('What shall we draw?')).toBeHidden();
+  await expect(page.locator('.chat-message.participant')).toContainText(chat);
+  await expect(send).toBeDisabled();
   expect(calls).toBe(0);
   await page.getByRole('button', { name: 'Close chat' }).click();
   await page.getByRole('button', { name: 'Settings' }).click();
@@ -116,7 +132,7 @@ test('voice closes after two idle minutes while drawing and speech extend the se
   await page.locator('#voice').click();
   await expect(page.locator('#voice-state')).toContainText('Microphone on');
   await page.clock.fastForward(90_000);
-  await page.locator('#starter').click();
+  await drawTestStroke(page);
   const drawing = await canvasData(page);
   await page.clock.fastForward(100_000);
   await expect(page.locator('#voice-state')).toContainText('Microphone on');
@@ -229,7 +245,7 @@ test('Codex demo accepts a typed drawing request without opening an API voice se
 
 test('Codex demo accepts typed enhancement and reveals the image through snowfall', async ({ page }) => {
   await configured(page, 'codex');
-  await page.locator('#starter').click();
+  await drawTestStroke(page);
   const image = await canvasData(page);
   await page.route('**/api/draw', route => route.fulfill({ json: { action: 'convert', message: 'Enhance the picture.', strokes: [] } }));
   await page.route('**/api/convert', route => route.fulfill({ json: { image } }));
@@ -242,7 +258,7 @@ test('Codex demo accepts typed enhancement and reveals the image through snowfal
 });
 
 test('voice delegates a visible pen drawing once and Undo restores the entire previous page', async ({ page }) => {
-  await mockVoice(page); await configured(page); await page.locator('#starter').click(); const initial = await canvasData(page);
+  await mockVoice(page); await configured(page); await drawTestStroke(page); const initial = await canvasData(page);
   let calls = 0, submitted;
   await page.route('**/api/draw', route => { calls++; submitted = route.request().postDataJSON(); return route.fulfill({ json: littleMan }); });
   await page.locator('#voice').click(); await expect(page.locator('#voice-state')).toContainText('Microphone on');
@@ -317,10 +333,10 @@ test('a rejected offscreen drawing leaves the real canvas and Undo history uncha
 test('mobile drawing snapshots match the page aspect ratio and include control exclusions', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockVoice(page); await configured(page);
-  let submitted;
+  let submitted, pending;
   await page.route('**/api/draw', route => {
     submitted = route.request().postDataJSON();
-    return route.fulfill({ json: littleMan });
+    pending = route;
   });
   await page.locator('#voice').click();
   await expect(page.locator('#voice-state')).toContainText('Microphone on');
@@ -334,6 +350,7 @@ test('mobile drawing snapshots match the page aspect ratio and include control e
   expect(submitted.inkMap.every(row => /^[.#]{20}$/.test(row))).toBe(true);
   await page.locator('#stop-action').click();
   await expect(page.locator('#stop-action')).toBeHidden();
+  await pending.fulfill({ json: littleMan }).catch(() => {});
 });
 
 test('visual rejection revises once against the unchanged canvas and draws only the approved result', async ({ page }) => {
@@ -542,7 +559,7 @@ test('the child can keep drawing during planning and a stale plan cannot overwri
 
 test('background observation leaves drawing enabled and drops results for an older canvas', async ({ page }) => {
   await mockVoice(page); await configured(page);
-  await page.locator('#starter').click();
+  await drawTestStroke(page);
   let pending;
   await page.route('**/api/assess', route => { pending = route; });
   await page.locator('#voice').click();
@@ -560,7 +577,7 @@ test('background observation leaves drawing enabled and drops results for an old
 
 test('Stop remains responsive while a delegated action waits for a background observation', async ({ page }) => {
   await mockVoice(page); await configured(page);
-  await page.locator('#starter').click();
+  await drawTestStroke(page);
   let pending, drawingCalls = 0;
   await page.route('**/api/assess', route => { pending = route; });
   await page.route('**/api/draw', route => { drawingCalls++; return route.fulfill({ json: littleMan }); });
@@ -579,7 +596,7 @@ test('Stop remains responsive while a delegated action waits for a background ob
 
 test('cancelled photo conversion preserves the source when its image arrives late', async ({ page }) => {
   await mockVoice(page); await mockConversionPlan(page); await configured(page);
-  await page.locator('#starter').click(); const initial = await canvasData(page); let pending;
+  await drawTestStroke(page); const initial = await canvasData(page); let pending;
   await page.route('**/api/convert', route => { pending = route; });
   await page.locator('#voice').click(); await expect(page.locator('#voice-state')).toContainText('Microphone on');
   await delegate(page, 'Turn this into a photo.'); await expect.poll(() => Boolean(pending)).toBe(true);
@@ -590,7 +607,7 @@ test('cancelled photo conversion preserves the source when its image arrives lat
 
 test('ending voice while an image is generating lets the picture finish', async ({ page }) => {
   await mockVoice(page); await mockConversionPlan(page); await configured(page);
-  await page.locator('#starter').click();
+  await drawTestStroke(page);
   const source = await canvasData(page);
   let pending;
   await page.route('**/api/convert', route => { pending = route; });
@@ -623,25 +640,11 @@ test('drawing, colour, thickness, eraser and undo operate on the actual canvas',
   await page.keyboard.press('Control+z'); expect(await canvasData(page)).toBe(initial);
 });
 
-test('snowfall preview uses no paid endpoint and preserves the drawing', async ({ page }) => {
-  let paidCalls = 0; page.on('request', req => { if (req.method() === 'POST') paidCalls++; });
-  await openSketchbook(page); await openTools(page); await page.locator('#starter').click(); const initial = await canvasData(page);
-   await page.locator('#preview-snow').click();
-  await expect(page.locator('#snow-overlay')).toBeVisible();
-  expect(await page.locator('#snow-overlay').boundingBox()).toEqual(await page.locator('#drawing').boundingBox());
-  const firstSnowFrame = await page.locator('#snow').evaluate(canvas => canvas.toDataURL());
-  await expect.poll(() => page.locator('#snow').evaluate(canvas => canvas.toDataURL())).not.toBe(firstSnowFrame);
-  await expect(page.locator('#snow-overlay')).toHaveClass(/at-lake/);
-  await page.screenshot({ path: 'artifacts/icy-lake-preview.png' });
-  await expect(page.locator('#snow-overlay')).toBeHidden({ timeout: 7000 });
-  expect(await canvasData(page)).toBe(initial); expect(paidCalls).toBe(0);
-});
-
 test('child-facing flow delegates undo without setup or payment confirmation', async ({ page }) => {
   await mockVoice(page); await configured(page);
   await expect(page.locator('#setup-dialog')).toHaveCount(0);
   const blank = await canvasData(page);
-  await page.locator('#starter').click();
+  await drawTestStroke(page);
   await page.route('**/api/draw', route => route.fulfill({ json: { action: 'undo', message: 'Back one step.', strokes: [] } }));
   await page.locator('#voice').click();
   await expect(page.locator('#voice-state')).toContainText('Microphone on');
@@ -650,25 +653,30 @@ test('child-facing flow delegates undo without setup or payment confirmation', a
   expect(await canvasData(page)).toBe(blank);
 });
 
-test('reduced-motion snowfall still covers and reveals the unchanged drawing without moving particles', async ({ page }) => {
+test('reduced-motion snowfall during generation stays static and can be cancelled', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await openSketchbook(page);
-  await page.locator('#starter').click();
+  await configured(page);
+  await drawTestStroke(page);
   const initial = await canvasData(page);
 
-  await page.locator('#preview-snow').click();
+  let pending;
+  await page.route('**/api/convert', route => { pending = route; });
+  await page.getByRole('button', { name: 'Generate image', exact: true }).click();
   await expect(page.locator('#snow-overlay')).toBeVisible();
   await expect(page.locator('#snow-overlay')).toHaveClass(/at-lake/);
   const still = await page.locator('#snow').evaluate(canvas => canvas.toDataURL());
   await page.waitForTimeout(100);
   expect(await page.locator('#snow').evaluate(canvas => canvas.toDataURL())).toBe(still);
+  await expect.poll(() => Boolean(pending)).toBe(true);
+  await page.locator('#stop-action').click();
   await expect(page.locator('#snow-overlay')).toBeHidden({ timeout: 5000 });
+  await pending.abort().catch(() => {});
   expect(await canvasData(page)).toBe(initial);
 });
 
 test('conversion submits source and notes, reveals the new image and can undo it', async ({ page }) => {
   await mockVoice(page); await mockConversionPlan(page);
-  await configured(page); await page.locator('#starter').click(); const initial = await canvasData(page);
+  await configured(page); await drawTestStroke(page); const initial = await canvasData(page);
   const output = await page.evaluate(() => { const canvas = document.createElement('canvas'); canvas.width = 1536; canvas.height = 1024; const context = canvas.getContext('2d'); context.fillStyle = '#77aadd'; context.fillRect(0,0,1536,1024); return canvas.toDataURL(); });
   let submitted;
   await page.route('**/api/convert', async route => { submitted = route.request().postDataJSON(); await new Promise(resolve => setTimeout(resolve, 300)); await route.fulfill({ json: { image: output } }); });
@@ -689,7 +697,7 @@ test('conversion submits source and notes, reveals the new image and can undo it
 
 test('failed generation clears snowfall and leaves all original pixels intact', async ({ page }) => {
   await mockVoice(page); await mockConversionPlan(page);
-  await configured(page); await page.locator('#starter').click(); const initial = await canvasData(page);
+  await configured(page); await drawTestStroke(page); const initial = await canvasData(page);
   await page.route('**/api/convert', route => route.fulfill({ status: 429, json: { error: 'OpenAI has reached a usage or credit limit.' } }));
   await page.locator('#voice').click(); await expect(page.locator('#voice-state')).toContainText('Microphone on');
   await delegate(page, 'Turn this into a photo.'); await expect(page.locator('#notice')).toContainText('credit limit');
@@ -731,7 +739,7 @@ test('voice stop, mute, transcript and a late microphone permission response cle
 });
 
 test('upload, download and fresh page work without an API key', async ({ page }) => {
-  await openSketchbook(page); await openTools(page); await page.locator('#starter').click(); const initial = await canvasData(page);
+  await openSketchbook(page); await openTools(page); await drawTestStroke(page); const initial = await canvasData(page);
   await page.locator('#file').setInputFiles({ name: 'sketch.png', mimeType: 'image/png', buffer: Buffer.from(initial.split(',')[1], 'base64') });
   await expect(page.locator('#notice')).toContainText('Your picture is ready');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -768,7 +776,7 @@ test('Generate image converts the canvas directly without voice or a drawing pla
   await configured(page);
   const generate = page.getByRole('button', { name: 'Generate image' });
   await expect(generate).toBeDisabled();
-  await page.locator('#starter').click();
+  await drawTestStroke(page);
   const initial = await canvasData(page);
   const output = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
@@ -782,14 +790,40 @@ test('Generate image converts the canvas directly without voice or a drawing pla
   await expect(page.locator('#notice')).toHaveText('Look what you imagined!', { timeout: 15_000 });
   expect(calls).toEqual(['/api/convert']);
   expect(await canvasData(page)).not.toBe(initial);
+  const help = page.locator('#generated-help');
+  await expect(help).toContainText('Draw on your picture, tap Generate image again, or ask Santa’s little helper to change it.');
+  const generated = await canvasData(page);
+  await page.mouse.click(120, 120);
+  expect(await canvasData(page)).not.toBe(generated);
+  await expect(help).toBeVisible();
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  expect(await canvasData(page)).toBe(generated);
+  await expect(help).toBeVisible();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  expect(await canvasData(page)).toBe(initial);
+  await expect(help).toBeHidden();
+});
+
+test('a blocked generated image leaves the drawing and its tools available', async ({ page }) => {
+  await configured(page);
+  await drawTestStroke(page);
+  const initial = await canvasData(page);
+  await page.route('**/api/convert', route => route.fulfill({ status: 422, json: {
+    code: 'moderation_blocked', error: 'Let’s try a different drawing idea. Your drawing is still here.',
+  } }));
+  const generate = page.getByRole('button', { name: 'Generate image' });
+  await generate.click();
+  await expect(page.locator('#notice')).toContainText('Your drawing is still here.');
+  await expect(page.locator('#snow-overlay')).toBeHidden();
+  await expect(generate).toBeEnabled();
+  await expect(page.locator('#generated-help')).toBeHidden();
   expect(await canvasData(page)).toBe(initial);
 });
 
 test('gallery save returns a stable link that opens in a fresh browser context', async ({ page, browser }) => {
   await openSketchbook(page);
   await expect(page.getByRole('link', { name: 'Gallery' })).toBeVisible();
-  await page.locator('#starter').click();
+  await drawTestStroke(page);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Anyone can see pictures saved to the gallery.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Save to gallery' }).click();
@@ -819,7 +853,7 @@ test('desktop and mobile layouts fit and produce review screenshots', async ({ p
   expect(controls.y).toBeGreaterThan(orb.y + orb.height);
   expect(await page.locator('#drawing').boundingBox()).toEqual({ x: 0, y: 0, width: 1440, height: 1000 });
   await page.screenshot({ path: 'artifacts/desktop.png', fullPage: true });
-  await openTools(page); await page.locator('#starter').click();
+  await openTools(page); await drawTestStroke(page);
   await page.screenshot({ path: 'artifacts/sketch.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: 'artifacts/mobile.png', fullPage: true });
@@ -827,6 +861,24 @@ test('desktop and mobile layouts fit and produce review screenshots', async ({ p
   expect(await page.locator('#drawing').boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
   await openTools(page);
   for (const id of ['voice', 'upload', 'colour', 'thickness-button']) await expect(page.locator(`#${id}`)).toBeInViewport();
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const [id, label] of [['pen', 'Pen'], ['eraser', 'Eraser'], ['fill', 'Fill'], ['thickness-button', 'Pen thickness'],
+    ['undo', 'Undo'], ['upload', 'Add a picture'], ['ideas-button', 'Chat'], ['settings-button', 'Settings'], ['voice-label', 'Talk to Santa’s little helper']]) {
+    const control = page.locator(`#${id}`);
+    await expect(control).toHaveText(label);
+    await expect(control).toBeVisible();
+    await expect(control).toBeInViewport();
+  }
+  await expect(page.locator('#ideas-button use')).toHaveAttribute('href', '#i-chat');
+  await expect(page.getByRole('button', { name: 'Start with a sleigh' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Visit the ice floes' })).toHaveCount(0);
+  for (const id of ['pen', 'upload', 'colour', 'generate', 'clear']) {
+    const target = page.locator(`#${id}`);
+    await expect(target).toBeInViewport();
+    const bounds = await target.boundingBox();
+    expect(bounds.width).toBeGreaterThanOrEqual(44);
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+  }
   const mobileOrb = await page.locator('#voice').boundingBox(), mobileTools = await page.locator('#controls-panel').boundingBox();
   expect(mobileTools.y).toBeGreaterThan(mobileOrb.y + mobileOrb.height);
   expect(errors).toEqual([]);
@@ -853,7 +905,7 @@ test('orb follows a real audio signal, settles during silence and resets on disc
 test('full reset requires confirmation and clears drawing, notes and voice', async ({ page }) => {
   await mockVoice(page);
   await configured(page);
-  await page.locator('#starter').click();
+  await drawTestStroke(page);
   await page.locator('#voice').click();
   await expect(page.locator('#mute')).toBeVisible();
   await page.locator('#ideas-button').click();
@@ -878,7 +930,7 @@ test('voice recovers when microphone permission is left unanswered', async ({ pa
   await page.evaluate(() => {
     navigator.mediaDevices.getUserMedia = () => new Promise(() => {});
   });
-  await page.locator('#starter').click();
+  await drawTestStroke(page);
   await page.locator('#voice').click();
   await expect(page.locator('#voice-label')).toHaveText('Cancel connection');
   await page.clock.fastForward(46000);

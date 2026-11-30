@@ -8,6 +8,7 @@ import { reviewReasons, validateScene } from './lib/scene.mjs';
 import { createCodex } from './lib/codex.mjs';
 import { validateDrawingPlan } from './lib/drawing-agent.mjs';
 import { createGallery, galleryPng, pictureIdPattern } from './lib/gallery.mjs';
+import { requireChildSafeImage } from './lib/image-safety.mjs';
 
 const publicRoot = new URL('./public/', import.meta.url);
 const staticFiles = new Map([
@@ -168,7 +169,7 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
         const configured = config.backend === 'foundry'
           ? Boolean(config.foundryEndpoint && (config.liveModel || config.drawingModel)) : demo || voiceConfigured;
         const imageConfigured = config.backend === 'foundry'
-          ? Boolean(config.foundryEndpoint && config.imageDeployment) : demo || Boolean(config.apiKey);
+          ? Boolean(config.foundryEndpoint && config.imageDeployment && config.drawingModel) : demo || Boolean(config.apiKey);
         json(200, { configured, voiceConfigured, imageConfigured, galleryConfigured: Boolean(gallery), csrfToken,
           backend: config.backend ?? 'openai', liveModel: config.liveModel,
           imageModel: demo ? 'Codex native image generation' : config.imageModel,
@@ -233,10 +234,17 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
       } else {
         if (!validPng(body.image)) throw new AppError(400, 'Please submit a picture from the drawing canvas.');
         if (typeof body.notes !== 'string' || body.notes.length > 2000 || typeof body.conversation !== 'string' || body.conversation.length > 12000) throw new AppError(400, 'The idea notes are too long.');
+        if (config.backend === 'foundry' && config.imageDeployment && !config.drawingModel) {
+          throw new AppError(503, 'We couldn’t check a new picture right now. Your drawing is still here.', 'picture_safety_unavailable');
+        }
         if (conversionBusy || drawingBusy || Date.now() - lastConversion < 5000) throw new AppError(429, 'One picture at a time. Please wait a moment.', 'image_edit_busy');
         conversionBusy = true;
-        try { json(200, await provider.convert(body.image, body.notes, body.conversation)); lastConversion = Date.now(); }
-        finally { conversionBusy = false; }
+        try {
+          const { image } = await provider.convert(body.image, body.notes, body.conversation);
+          try { await requireChildSafeImage(provider.checkImage, image); }
+          finally { lastConversion = Date.now(); }
+          json(200, { image });
+        } finally { conversionBusy = false; }
       }
     } catch (error) {
       if (!response.headersSent && !response.destroyed) json(error instanceof AppError ? error.status : 500, {

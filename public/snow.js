@@ -5,13 +5,13 @@ export class Snow {
     this.overlay = overlay; this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.frame = null;
     this.reduced = matchMedia('(prefers-reduced-motion: reduce)');
   }
-  async start(preview = false) {
+  async start() {
     clearTimeout(this.lakeTimer);
     cancelAnimationFrame(this.frame);
     this.overlay.hidden = false; this.overlay.classList.remove('whiteout', 'at-lake');
     this.atLake = false;
-    this.overlay.querySelector('p').textContent = preview ? 'Just a little snowfall preview…' : 'A little North Pole magic…';
-    this.overlay.querySelector('small').textContent = preview ? 'Your picture will stay just as it is' : 'Your picture is on its way';
+    this.overlay.querySelector('p').textContent = 'A little North Pole magic…';
+    this.overlay.querySelector('small').textContent = 'Your picture is on its way';
     const bounds = this.overlay.getBoundingClientRect();
     const dpr = Math.min(devicePixelRatio, 2);
     this.canvas.width = bounds.width * dpr; this.canvas.height = bounds.height * dpr;
@@ -24,7 +24,7 @@ export class Snow {
     this.lakeTimer = setTimeout(() => {
       this.atLake = true; this.overlay.classList.add('at-lake');
       this.overlay.querySelector('p').textContent = 'A little stop at the North Pole…';
-      this.overlay.querySelector('small').textContent = preview ? 'Watch our friends fishing on the ice' : 'Our friend is bringing your picture to life';
+      this.overlay.querySelector('small').textContent = 'Our friend is bringing your picture to life';
       if (this.reduced.matches) this.drawLake(0);
     }, this.reduced.matches ? 0 : 1700);
   }

@@ -3,7 +3,7 @@ import { Snow } from './snow.js';
 import { Voice, AudioOrb } from './voice.js';
 
 const $ = id => document.getElementById(id);
-let config = null, busy = false;
+let config = null, busy = false, chatSending = false;
 let transcript = [], transcriptSession = 0;
 let operation = null, lastPointer = null, lastHandledTurn = '', nextActionId = 0;
 let scene = null, sceneRevision = -1, assessmentTimer, assessmentRequest = null;
@@ -53,6 +53,8 @@ function refreshDrawing() {
   $('undo').disabled = busy || !board.history.length;
   $('save').disabled = busy || Boolean(operation) || !board.hasContent;
   $('generate').disabled = busy || Boolean(operation) || !board.hasContent;
+  $('generated-help').hidden = busy || !board.generated;
+  refreshChatSend();
   if (sceneRevision >= 0 && sceneRevision !== board.revision) {
     sceneRevision = -1;
     voice.canvasContext({ observation: 'The canvas has changed since the last picture check. Previous visual details may be out of date.', uncertainty: '', plan: [], suggestion: '' });
@@ -62,7 +64,7 @@ function refreshDrawing() {
 
 function controlExclusions() {
   const canvas = board.canvas.getBoundingClientRect();
-  return [...document.querySelectorAll('.voice-card,.toolbar,.page-actions,#talk-toggle,#caption,#stop-action')]
+  return [...document.querySelectorAll('.voice-card,.toolbar,.page-actions,#generated-help,#talk-toggle,#caption,#stop-action')]
     .filter(element => !element.hidden && element.getClientRects().length)
     .slice(0, 12).map(element => {
       const rect = element.getBoundingClientRect();
@@ -127,7 +129,7 @@ async function waitForAssessment(signal) {
 }
 function setBusy(value) {
   busy = value; board.locked = value;
-  for (const input of document.querySelectorAll('.toolbar button,.toolbar input,#starter,#preview-snow')) input.disabled = value;
+  for (const input of document.querySelectorAll('.toolbar button,.toolbar input')) input.disabled = value;
   refreshDrawing();
 }
 async function refreshConfig() {
@@ -135,7 +137,7 @@ async function refreshConfig() {
   if (response.status === 401 || response.redirected) throw new Error('Your sign-in expired. Save your picture, then reload to sign in.');
   if (!response.ok) throw new Error('The sketchbook could not connect. Try again in a moment.');
   config = await response.json();
-  $('chat-send').disabled = !config.configured;
+  refreshChatSend();
   $('gallery-link').hidden = !config.galleryConfigured;
 }
 async function ensureAI() {
@@ -218,6 +220,8 @@ function renderTranscript() {
   while (transcript.length > 80 || (transcript.length > 1 && transcriptTextLength() > 12000)) transcript.shift();
   if (transcript[0]?.text.length > 12000) transcript[0].text = transcript[0].text.slice(-12000);
   const log = $('transcript');
+  const scrollTop = log.scrollTop;
+  const follow = log.scrollHeight - scrollTop - log.clientHeight < 40;
   const messages = transcript.map(({ speaker, text }) => {
     const row = document.createElement('div');
     const label = document.createElement('strong');
@@ -226,8 +230,13 @@ function renderTranscript() {
     row.append(label, document.createTextNode(text));
     return row;
   });
-  log.replaceChildren(...(messages.length ? messages : ['Your conversation will appear here.']));
-  log.scrollTop = log.scrollHeight;
+  $('chat-empty').hidden = Boolean(messages.length);
+  $('chat-messages').replaceChildren(...messages);
+  log.scrollTop = follow ? log.scrollHeight : scrollTop;
+}
+
+function refreshChatSend() {
+  $('chat-send').disabled = !config?.configured || !($('chat-input').value.trim()) || busy || Boolean(operation) || chatSending;
 }
 
 $('voice').addEventListener('click', async () => {
@@ -262,27 +271,35 @@ $('tap-to-talk').addEventListener('change', event => {
 try { $('tap-to-talk').checked = localStorage.getItem('sketchbook-push-to-talk') !== 'false'; } catch {}
 voice.setTapToTalk($('tap-to-talk').checked);
 $('talk-toggle').addEventListener('click', () => voice.toggleMute());
-$('ideas-button').addEventListener('click', () => $('ideas-dialog').showModal());
+$('ideas-button').addEventListener('click', () => {
+  $('ideas-dialog').showModal();
+  const log = $('transcript');
+  log.scrollTop = log.scrollHeight;
+  if (config && !config.configured) $('chat-status').textContent = 'The drawing helper is unavailable just now.';
+});
+$('chat-input').addEventListener('input', refreshChatSend);
 $('chat-form').addEventListener('submit', async event => {
   event.preventDefault();
   const text = $('chat-input').value.trim();
-  if (!text || busy || operation || $('chat-send').disabled) return;
-  $('chat-send').disabled = true;
+  if ($('chat-send').disabled) return;
+  chatSending = true;
+  refreshChatSend();
   $('chat-input').blur();
   try {
     if (!(await ensureAI())) {
       $('chat-status').textContent = 'The drawing helper is unavailable. Your message is still here.';
       return;
     }
-    if (operation) {
+    if (busy || operation) {
       $('chat-status').textContent = 'Wait for the current drawing request to finish.';
       return;
     }
-    $('chat-send').disabled = true;
     addChat('You', text, { source: 'typed' });
     $('chat-input').value = '';
+    const log = $('transcript');
+    log.scrollTop = log.scrollHeight;
     await handleDelegation(null, true);
-  } finally { $('chat-send').disabled = !config?.configured; }
+  } finally { chatSending = false; refreshChatSend(); }
 });
 $('reset-session').addEventListener('click', () => $('reset-dialog').showModal());
 $('confirm-reset').addEventListener('click', () => {
@@ -318,7 +335,6 @@ $('undo').addEventListener('click', () => board.undo());
 document.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.target.matches('input,textarea') && !document.querySelector('dialog[open]')) { event.preventDefault(); board.undo(); }
 });
-$('starter').addEventListener('click', () => { board.starter(); notice('A little start! Add your own colours, presents and wonderful ideas.'); });
 $('upload').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', async event => {
   const file = event.target.files[0]; if (!file || busy) return;
@@ -423,7 +439,7 @@ async function handleDelegation(id, typed = false, generate = false) {
     showProgress(message);
   };
   stage('waiting_for_request', 'Our friend is getting ready…');
-  const signal = AbortSignal.any([op.controller.signal, AbortSignal.timeout(260_000)]);
+  const signal = AbortSignal.any([op.controller.signal, AbortSignal.timeout(generate ? 270_000 : 360_000)]);
   const report = (message, chatReply = message) => {
     if (typed) addChat('Santa’s little helper', chatReply, { source: 'typed' });
     else if (!generate && voice.generation === op.generation) voice.context(message, id);
@@ -513,14 +529,15 @@ async function handleDelegation(id, typed = false, generate = false) {
       const result = await post('/api/convert', payload, signal); signal.throwIfAborted();
       stage('revealing_image', 'Your picture is ready! Bringing it back…');
       const picture = await board.decode(result.image); signal.throwIfAborted();
-      const before = { image: board.ctx.getImageData(0, 0, board.canvas.width, board.canvas.height), hasContent: board.hasContent };
+      const before = board.capture();
       const history = [...board.history];
       await snow.reveal(() => {
-        signal.throwIfAborted(); board.replace(picture);
+        signal.throwIfAborted(); board.replace(picture, { generated: true });
         op.rollback = () => { board.history = history; board.restore(before); };
       });
       signal.throwIfAborted(); op.rollback = null;
-      report('The app successfully replaced the canvas with the returned photo. You cannot see the result. Invite them to describe it.', 'Your picture is ready! You can undo the change or save it as a PNG.');
+      report('The app successfully replaced the canvas with the new picture. You cannot see it. Tell the participant they can draw on it, press Generate image again or ask you to change it.',
+        'Your picture is ready! Draw on it, press Generate image again or ask me to change it.');
       notice('Look what you imagined!');
     } else {
       report(`No change was made. ${plan.message}`, plan.message || 'What would you like to draw together?');
@@ -545,12 +562,6 @@ async function handleDelegation(id, typed = false, generate = false) {
     }
   }
 }
-$('preview-snow').addEventListener('click', async () => {
-  if (busy) return;
-  setBusy(true);
-  try { await snow.start(true); await new Promise(resolve => setTimeout(resolve, 1800)); await snow.reveal(() => {}); notice('Snowfall preview finished. No AI call was made and your picture is unchanged.'); }
-  finally { setBusy(false); }
-});
 window.addEventListener('pagehide', () => { voice.stop('page_hidden'); voice.cleanup('page_hidden'); orb.dispose(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) voice.stop('tab_hidden'); });
 refreshDrawing();
