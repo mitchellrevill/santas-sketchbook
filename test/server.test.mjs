@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -109,30 +110,58 @@ test('gallery reads are public and saves require the existing write credentials'
   header[8] = 8; header[9] = 2;
   const base = [bytes.subarray(0, 8), chunk('IHDR', header)];
   const raster = [chunk('IDAT', deflateSync(Buffer.alloc((1536 * 3 + 1) * 1024))), chunk('IEND', Buffer.alloc(0))];
+  const legacy = Buffer.concat([...base, ...raster]);
+  const legacyId = createHash('sha256').update(legacy).digest('hex');
+  await writeFile(join(galleryDirectory, legacyId + '.png'), legacy);
   const png = Buffer.concat([...base, chunk('tEXt', Buffer.from('test\0private metadata')), ...raster]);
   const headers = { Origin: server.origin, 'Content-Type': 'application/json', 'X-Sketchbook-Token': 'test-token' };
-  const save = (headers, image) => fetch(server.origin + '/api/pictures', {
-    method: 'POST', headers, body: JSON.stringify({ image }),
+  const name = 'Étoile ☃';
+  const save = (headers, image, name, fields) => fetch(server.origin + '/api/pictures', {
+    method: 'POST', headers, body: JSON.stringify({ image, name, ...fields }),
   });
   const data = `data:image/png;base64,${png.toString('base64')}`;
   assert.equal((await save(headers, data)).status, 401);
   headers.Authorization = 'Basic ' + Buffer.from('santa:test-code').toString('base64');
   assert.equal((await save({ ...headers, Origin: 'https://example.com' }, data)).status, 403);
-  assert.equal((await save(headers, image)).status, 400);
-  const first = await save(headers, data);
+  for (const invalid of [undefined, '   ', 'x'.repeat(61), 'two\nlines']) {
+    const rejected = await save(headers, data, invalid);
+    assert.equal(rejected.status, 400);
+    assert.equal((await rejected.json()).code, 'picture_name_invalid');
+  }
+  assert.equal((await save(headers, image, name)).status, 400);
+  assert.equal((await save(headers, data, name, { age: -1 })).status, 400);
+  assert.equal((await save(headers, data, name, { emailRequested: true, email: 'not an address' })).status, 400);
+  const email = 'grownup@example.test';
+  const first = await save(headers, data, ' ' + name + ' ', { age: 8, emailRequested: true, email });
   assert.equal(first.status, 200);
   const { url } = await first.json();
-  assert.equal((await (await save(headers, data)).json()).url, url);
+  const savedOrigin = server.origin;
+  assert.equal((await (await save(headers, data, name, { email: 'no-opt-in@example.test' })).json()).url, url);
   await server.close();
   server = await startServer();
   const id = url.split('/').at(-1);
   const get = path => fetch(server.origin + path);
   assert.equal((await get('/')).status, 401);
   for (const path of ['/gallery', url, '/app.css', '/gallery.js']) assert.equal((await get(path)).status, 200);
-  assert.deepEqual(await (await get('/api/pictures')).json(), { pictures: [id], next: null });
+  assert.deepEqual(await (await get('/api/pictures')).json(), {
+    pictures: [id, legacyId].sort(), names: { [id]: name, [legacyId]: 'Untitled picture' }, next: null,
+  });
+  assert.deepEqual(await (await get(`/api/pictures/${id}`)).json(), { name });
+  const privateFolder = join(galleryDirectory, '.submissions');
+  const files = await readdir(privateFolder);
+  assert.equal(files.length, 1);
+  const { savedAt, ...details } = JSON.parse(await readFile(join(privateFolder, files[0]), 'utf8'));
+  assert.ok(Date.parse(savedAt));
+  assert.deepEqual(details, { pictureId: id, pictureUrl: savedOrigin + url, age: 8, email });
+  assert.equal((await get('/.submissions/' + files[0])).status, 401);
+  assert.equal((await get('/api/pictures/' + files[0])).status, 401);
+  assert.deepEqual(await (await get(`/api/pictures/${legacyId}`)).json(), { name: 'Untitled picture' });
+  assert.deepEqual(Buffer.from(await (await get(`/api/pictures/${legacyId}.png`)).arrayBuffer()), legacy);
   const stored = await get(`/api/pictures/${id}.png`);
   assert.equal(stored.headers.get('content-type'), 'image/png');
-  assert.deepEqual(Buffer.from(await stored.arrayBuffer()), Buffer.concat([...base, ...raster]));
+  assert.deepEqual(Buffer.from(await stored.arrayBuffer()), Buffer.concat([
+    ...base, chunk('iTXt', Buffer.from('Title\0\0\0\0\0' + name)), ...raster,
+  ]));
 });
 
 test('hosted mode accepts only the configured HTTPS host and origin', async t => {

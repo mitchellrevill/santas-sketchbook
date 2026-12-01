@@ -48,4 +48,9 @@ keeps the sketchbook's existing write protections, including its passcode
 when configured. Each saved picture is a single PNG. Remove that PNG from
 the share to remove it from the gallery and disable its link.
 
+The share’s private `.submissions` folder holds gallery contact records when a
+visitor supplies an age or opts in to email. Each record includes the picture
+link and the submitted details. Use storage access to retrieve these records
+for manual follow-up. The public gallery does not serve the folder.
+
 [Configure an Azure Files mount in Container Apps](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts)

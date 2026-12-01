@@ -49,7 +49,9 @@ Stop the server and use `npm start` to return to the normal API backend. Alterna
 2. Tap the blue orb to start a conversation. Tap **Microphone** once to turn it on and again to turn it off. You can also use Space or Enter on the focused button. **Settings** offers hands-free mode. Open **Chat** to type questions and drawing requests without a microphone.
 3. Ask **“Draw a little man here”** to delegate a sketch. The helper checks a preview before a visible pen cursor draws the accepted strokes. Accepted work continues when voice ends or a repeat request arrives. Changing or resizing the canvas can make the plan stale. **Stop** cancels work and rolls back partial drawing. Completed sketches undo in one step.
 4. Tap **Generate image** or ask the helper to turn your drawing into a photo. Snowfall plays while the new picture is being made and checked. Open **Chat → Picture notes** to add notes or exclude the conversation from the image request.
-5. Draw on the result, generate again or ask the helper for another change. **Undo** retains up to eight prior canvas states. **Save** lets you download a PNG or save to the gallery when it is available.
+5. Draw on the result, generate again or ask the helper for another change. **Undo** retains up to eight prior canvas states. **Save** lets you download a PNG or give your picture a name and save it to the gallery when available.
+
+Use **Compact mode** to hide the drawing controls and **Show tools** to bring them back.
 
 The bucket tool fills a connected area using the selected colour and supports Undo. The agent can also draw closed shapes with solid palette fills; filled shapes are previewed and checked before being drawn, and the whole delegated drawing can be undone in one step.
 

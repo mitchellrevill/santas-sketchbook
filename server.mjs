@@ -7,7 +7,7 @@ import { AppError, createOpenAI } from './lib/openai.mjs';
 import { reviewReasons, validateScene } from './lib/scene.mjs';
 import { createCodex } from './lib/codex.mjs';
 import { validateDrawingPlan } from './lib/drawing-agent.mjs';
-import { createGallery, galleryPng, pictureIdPattern } from './lib/gallery.mjs';
+import { createGallery, galleryPng, pictureIdPattern, pictureName } from './lib/gallery.mjs';
 import { requireChildSafeImage } from './lib/image-safety.mjs';
 
 const publicRoot = new URL('./public/', import.meta.url);
@@ -123,8 +123,8 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
       const url = new URL(request.url, origin);
       const { pathname } = url;
       const picturePage = /^\/pictures\/([a-f0-9]{64})$/.exec(pathname);
-      const pictureImage = /^\/api\/pictures\/([a-f0-9]{64})\.png$/.exec(pathname);
-      const publicRead = request.method === 'GET' && (picturePage || pictureImage
+      const pictureAsset = /^\/api\/pictures\/([a-f0-9]{64})(\.png)?$/.exec(pathname);
+      const publicRead = request.method === 'GET' && (picturePage || pictureAsset
         || ['/gallery', '/api/pictures', '/gallery.js', '/app.css'].includes(pathname));
       if (siteCredential && !publicRead) {
         const now = Date.now();
@@ -141,15 +141,17 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
           throw new AppError(401, 'Enter the sketchbook username and passcode.');
         }
       }
-      if (publicRead && (picturePage || pictureImage || pathname === '/gallery' || pathname === '/api/pictures')) {
+      if (publicRead && (picturePage || pictureAsset || pathname === '/gallery' || pathname === '/api/pictures')) {
         if (!gallery) throw new AppError(404, 'The gallery is unavailable.');
         if (pathname === '/api/pictures') {
           const after = url.searchParams.get('after');
           if (after !== null && !pictureIdPattern.test(after)) throw new AppError(400, 'Invalid gallery page.');
           json(200, await gallery.list(after)); return;
         }
-        if (pictureImage) {
-          const image = await gallery.read(pictureImage[1]);
+        if (pictureAsset) {
+          const [, id, extension] = pictureAsset;
+          if (!extension) { json(200, { name: await gallery.name(id) }); return; }
+          const image = await gallery.read(id);
           response.writeHead(200, { 'Content-Type': 'image/png' }); response.end(image); return;
         }
         const page = await readFile(new URL('gallery.html', publicRoot));
@@ -197,8 +199,22 @@ export function createApp({ getConfig = readConfig, fetchImpl = fetch, codexFact
       if (pathname === '/api/pictures') {
         if (!gallery) throw new AppError(404, 'The gallery is unavailable. You can still download your picture.');
         if (!validPng(body.image)) throw new AppError(400, 'Please submit a picture from the drawing canvas.');
-        const id = await gallery.save(galleryPng(Buffer.from(body.image.slice(22), 'base64')));
-        json(200, { url: `/pictures/${id}` }); return;
+        const name = pictureName(body.name);
+        const { age } = body;
+        if (age !== undefined && (!Number.isInteger(age) || age < 0 || age > 120)) {
+          throw new AppError(400, 'Enter an age from 0 to 120.', 'picture_age_invalid');
+        }
+        const email = body.emailRequested === true && typeof body.email === 'string' ? body.email.trim() : undefined;
+        if (body.emailRequested === true && (!email || email.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email))) {
+          throw new AppError(400, 'Enter a valid email address.', 'picture_email_invalid');
+        }
+        const id = await gallery.save(galleryPng(Buffer.from(body.image.slice(22), 'base64'), name));
+        const url = `/pictures/${id}`;
+        if (age !== undefined || email) {
+          try { await gallery.recordSubmission({ pictureId: id, pictureUrl: new URL(url, origin).href, age, email }); }
+          catch { throw new AppError(503, 'Your picture is saved, but your details could not be saved. Try again.', 'picture_details_unavailable'); }
+        }
+        json(200, { url }); return;
       }
       const config = getConfig();
       const provider = config.backend === 'codex' && pathname !== '/api/session'

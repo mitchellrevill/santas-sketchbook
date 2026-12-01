@@ -33,7 +33,7 @@
   </main>
 
   <div class="control-dock">
-  <aside class="voice-card" aria-label="AI voice helper">
+  <aside id="voice-card" class="voice-card" aria-label="AI voice helper">
     <button id="voice" class="voice-button" title="Talk to Santa’s little helper" aria-label="Talk to Santa’s little helper">
       <span class="voice-visual" aria-hidden="true"><span id="voice-orb" class="voice-orb"><span class="orb-core"></span><span class="orb-light"></span></span><span class="voice-indicator"></span></span>
       <span id="voice-label">Talk to Santa’s little helper</span>
@@ -44,6 +44,7 @@
   </aside>
 
   <button id="talk-toggle" class="small-button" type="button" aria-pressed="false" hidden><span>Microphone</span><span class="mic-toggle-state" aria-hidden="true"></span></button>
+  <button id="mute" class="small-button" type="button" hidden>Mute mic</button>
   <button id="stop-action" class="stop-action" hidden>Stop</button>
   <div id="controls-panel" class="controls-panel">
   <p id="generated-help" role="status" hidden>Draw on your picture, tap <strong>Generate image</strong> again, or ask Santa’s little helper to change it.</p>
@@ -79,7 +80,10 @@
     <button id="generate" class="magic-button" disabled>Generate image</button>
     <button id="save" class="small-button" disabled>Save</button>
   </div>
-  <div class="extra-actions"><button id="mute" class="text-button" hidden>Mute mic</button><button id="tutorial-button" class="text-button">How to play</button><a id="gallery-link" class="text-button" href="/gallery" target="_blank" rel="noopener" hidden>Gallery <span class="sr-only">(opens in a new tab)</span></a></div>
+  </div>
+  <div class="dock-actions">
+    <div id="extra-actions" class="extra-actions"><button id="tutorial-button" class="text-button">How to play</button><a id="gallery-link" class="text-button" href="/gallery" target="_blank" rel="noopener" hidden>Gallery <span class="sr-only">(opens in a new tab)</span></a></div>
+    <button id="compact-toggle" class="small-button" type="button" aria-expanded="true" aria-controls="controls-panel extra-actions">Compact mode</button>
   </div>
   </div>
 
@@ -138,7 +142,7 @@
     <form method="dialog" class="dialog-actions"><button class="small-button" autofocus>Keep sketchbook</button><button id="confirm-reset" type="button" class="magic-button">Reset everything</button></form>
   </dialog>
 
-  <dialog id="clear-dialog"><h2>A fresh page?</h2><p>Your current picture can still be recovered with Undo.</p><div class="dialog-actions"><button id="cancel-clear" class="small-button">Keep drawing</button><button id="confirm-clear" class="magic-button">Start again</button></div></dialog>
+  <dialog id="clear-dialog" aria-labelledby="clear-title"><h2 id="clear-title">A fresh page?</h2><p>This clears your chat and picture notes and ends the voice conversation. You can still bring back the picture with Undo.</p><div class="dialog-actions"><button id="cancel-clear" class="small-button">Keep drawing</button><button id="confirm-clear" class="magic-button">Start again</button></div></dialog>
   <dialog id="tutorial-dialog" aria-labelledby="tutorial-title">
     <form method="dialog" class="dialog-close"><button class="close-button small-button" aria-label="Close tutorial"><svg aria-hidden="true"><use href="#i-close"/></svg>Close</button></form>
     <h2 id="tutorial-title">Let’s make a picture!</h2>
@@ -158,10 +162,21 @@
   <dialog id="save-dialog" aria-labelledby="save-title">
     <form method="dialog" class="dialog-close"><button class="close-button small-button" aria-label="Close save"><svg aria-hidden="true"><use href="#i-close"/></svg>Close</button></form>
     <h2 id="save-title">Save your picture</h2>
-    <div id="save-public" hidden>
+    <form id="save-public" hidden>
       <p>Anyone can see pictures saved to the gallery. Only share artwork you’re happy for everyone to see.</p>
-      <button id="publish-picture" class="magic-button" type="button">Save to gallery</button>
-    </div>
+      <label for="picture-name">Picture name</label>
+      <input id="picture-name" name="name" type="text" maxlength="60" placeholder="My snowy picture" required>
+      <label for="picture-age">Age</label>
+      <input id="picture-age" type="number" inputmode="numeric" min="0" max="120" step="1">
+      <label class="check-row"><input id="picture-email-opt-in" type="checkbox" aria-controls="picture-email-fields">Do you want to be emailed with a link to this photo after?</label>
+      <div id="picture-email-fields" hidden>
+        <label id="picture-email-label" for="picture-email">Email address</label>
+        <input id="picture-email" type="email" autocomplete="email" maxlength="254" aria-describedby="picture-email-help" disabled>
+        <p id="picture-email-help">The Sketchbook team can use this address to send you the link later.</p>
+      </div>
+      <p>Your age and email address are private.</p>
+      <button id="publish-picture" class="magic-button" type="submit">Save to gallery</button>
+    </form>
     <div id="share-picture" hidden>
       <label for="picture-link">Your picture link</label>
       <input id="picture-link" type="url" readonly>

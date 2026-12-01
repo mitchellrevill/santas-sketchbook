@@ -2,10 +2,16 @@ const $ = id => document.getElementById(id);
 const status = $('gallery-status');
 const picture = location.pathname.split('/')[2];
 const imagePath = id => `/api/pictures/${id}.png`;
+const untitled = 'Untitled picture';
 
 if (picture) {
-  document.title = 'Saved picture | Santa’s Sketchbook';
-  $('gallery-title').textContent = 'Saved picture';
+  function showName(name) {
+    $('gallery-title').textContent = name;
+    document.title = `${name} | Santa’s Sketchbook`;
+  }
+  showName(untitled);
+  fetch(`/api/pictures/${picture}`).then(response => response.ok ? response.json() : null)
+    .then(data => { if (data?.name) showName(data.name); }).catch(() => {});
   $('gallery-picture').hidden = false;
   status.textContent = 'Loading picture…';
   const image = $('saved-image');
@@ -26,18 +32,21 @@ if (picture) {
     try {
       const response = await fetch(after ? `/api/pictures?after=${after}` : '/api/pictures');
       if (!response.ok) throw new Error('Gallery unavailable');
-      const { pictures, next } = await response.json();
+      const { pictures, names, next } = await response.json();
       for (const id of pictures) {
         const item = document.createElement('li');
         const link = document.createElement('a');
         link.href = `/pictures/${id}`;
         const image = document.createElement('img');
-        image.alt = `Open saved picture ${grid.children.length + 1}`;
+        image.alt = '';
         image.loading = 'lazy';
         image.width = 360;
         image.height = 240;
         image.src = imagePath(id);
-        link.append(image);
+        const name = document.createElement('span');
+        name.className = 'gallery-name';
+        name.textContent = names?.[id] ?? untitled;
+        link.append(image, name);
         item.append(link);
         grid.append(item);
       }

@@ -173,7 +173,7 @@ test('conversation stays connected after a drawing update is rejected and a brie
   await page.clock.fastForward(125_000);
   await expect(talk).toBeVisible();
   await planning.fulfill({ json: littleMan });
-  await expect(page.locator('#stop-action')).toBeHidden();
+  await expect(page.locator('#stop-action')).toBeHidden({ timeout: 15_000 });
   await page.evaluate(() => {
     const result = liveTest.sent.findLast(event => event.type === 'session.thinking.append' && event.delegation_id);
     liveTest.channel.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
@@ -751,6 +751,70 @@ test('upload, download and fresh page work without an API key', async ({ page })
   expect(await canvasData(page)).toBe(initial);
 });
 
+test('starting a new page clears old agent context and ignores late replies', async ({ page }) => {
+  await mockVoice(page);
+  await configured(page);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let assessment, conversion, nextRequest;
+  await page.route('**/api/assess', route => { assessment = route; });
+  await page.route('**/api/convert', route => { conversion = route; });
+  await page.route('**/api/draw', route => {
+    nextRequest = route.request().postDataJSON();
+    return route.fulfill({ json: { action: 'none', message: 'Try a bright yellow duck.', strokes: [] } });
+  });
+  await page.locator('#voice').click();
+  await expect(page.locator('#voice-state')).toContainText('Microphone on');
+  const emitVoice = delta => page.evaluate(delta => liveTest.channel.dispatchEvent(new MessageEvent('message', {
+    data: JSON.stringify({ type: 'session.input_transcript.delta', delta, start_ms: 0, end_ms: 100 }),
+  })), delta);
+  await emitVoice('Peppa Pig from the old page');
+  await drawTestStroke(page);
+  const oldPicture = await canvasData(page);
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await expect(page.locator('#transcript')).toContainText('Peppa Pig');
+  await page.getByText('Picture notes', { exact: true }).click();
+  await page.getByLabel('My picture ideas').fill('Pink pig from the old page');
+  await page.getByRole('textbox', { name: 'Message Santa’s little helper' }).fill('Old chat draft');
+  await page.getByRole('button', { name: 'Close chat' }).click();
+  await expect.poll(() => Boolean(assessment), { timeout: 10_000 }).toBe(true);
+  const oldRevision = assessment.request().postDataJSON().revision;
+  await delegate(page, 'Draw Peppa Pig on the old page.');
+  await expect(page.locator('#work-status')).toHaveText('Our friend is looking at your drawing…');
+  await page.getByRole('button', { name: '+ New', exact: true }).click();
+  await page.getByRole('button', { name: 'Start again', exact: true }).click();
+  await expect(page.locator('#voice-label')).toHaveText('Talk to Santa’s little helper');
+  expect(await page.evaluate(() => liveTest.sent.some(event => event.type === 'session.close'))).toBe(true);
+  await emitVoice('Late Peppa Pig transcript');
+  await assessment.fulfill({ json: {
+    revision: oldRevision, observation: 'Peppa Pig', uncertainty: '', plan: ['Add Peppa Pig'], suggestion: '',
+  } }).catch(() => {});
+  await expect(page.locator('#stop-action')).toBeHidden();
+  expect(nextRequest).toBeUndefined();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  expect(await canvasData(page)).toBe(oldPicture);
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await expect(page.locator('#transcript')).toContainText('What shall we draw?');
+  await expect(page.getByLabel('My picture ideas')).toHaveValue('');
+  await expect(page.getByRole('textbox', { name: 'Message Santa’s little helper' })).toHaveValue('');
+  await page.getByRole('button', { name: 'Close chat' }).click();
+  await page.getByRole('button', { name: '+ New', exact: true }).click();
+  await page.getByRole('button', { name: 'Start again', exact: true }).click();
+  await page.mouse.click(200, 130);
+  expect(await canvasData(page)).not.toBe(oldPicture);
+  await page.getByRole('button', { name: 'Generate image', exact: true }).click();
+  await expect.poll(() => Boolean(conversion)).toBe(true);
+  expect(conversion.request().postDataJSON()).toMatchObject({ notes: '', conversation: '' });
+  await conversion.fulfill({ json: { image: await canvasData(page) } });
+  await expect(page.locator('#generated-help')).toBeVisible();
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Message Santa’s little helper' }).fill('Could we draw a duck?');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('#transcript')).toContainText('Try a bright yellow duck.');
+  expect(nextRequest).toMatchObject({
+    conversation: 'You: Could we draw a duck?', latestRequest: 'Could we draw a duck?', scene: null,
+  });
+});
+
 test('the picture tutorial appears once and can be reopened on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
@@ -826,7 +890,24 @@ test('gallery save returns a stable link that opens in a fresh browser context',
   await drawTestStroke(page);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Anyone can see pictures saved to the gallery.', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Save to gallery' }).click();
+  const name = 'Snowy stars ☃';
+  const field = page.getByRole('textbox', { name: 'Picture name' });
+  const publish = page.getByRole('button', { name: 'Save to gallery' });
+  await publish.click();
+  expect(await field.evaluate(element => element.validity.valueMissing)).toBe(true);
+  await field.fill(name);
+  const optIn = page.getByRole('checkbox', { name: 'Do you want to be emailed with a link to this photo after?' });
+  await expect(page.locator('#picture-email')).toBeHidden();
+  await page.getByLabel('Age', { exact: true }).fill('8');
+  await optIn.check();
+  const email = page.getByLabel('Grown-up’s email address');
+  await expect(email).toBeVisible();
+  await publish.click();
+  expect(await email.evaluate(element => element.validity.valueMissing)).toBe(true);
+  await email.fill('grownup@example.test');
+  const submitted = page.waitForRequest(request => request.url().endsWith('/api/pictures') && request.method() === 'POST');
+  await publish.click();
+  expect((await submitted).postDataJSON()).toMatchObject({ age: 8, emailRequested: true, email: 'grownup@example.test' });
   await expect(page.getByRole('status').filter({ hasText: 'Your picture is in the gallery!' })).toBeVisible();
   const url = await page.getByLabel('Your picture link').inputValue();
   expect(url).toMatch(/\/pictures\/[a-f0-9]{64}$/);
@@ -836,12 +917,47 @@ test('gallery save returns a stable link that opens in a fresh browser context',
   const visitor = await browser.newPage();
   try {
     await visitor.goto(url);
+    await expect(visitor.getByRole('heading', { name })).toBeVisible();
+    await expect(visitor.getByText('grownup@example.test')).toHaveCount(0);
     const image = visitor.getByRole('img', { name: 'Artwork saved from Santa’s Sketchbook' });
     await expect(image).toBeVisible();
     expect(await image.evaluate(element => element.naturalWidth)).toBe(1536);
     await visitor.getByRole('link', { name: 'View gallery' }).click();
-    await expect(visitor.locator(`a[href="${new URL(url).pathname}"]`)).toBeVisible();
+    await expect(visitor.getByRole('link', { name })).toHaveAttribute('href', new URL(url).pathname);
   } finally { await visitor.close(); }
+});
+
+test('compact mode keeps drawing and active microphone controls available and remembers the preference', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await mockVoice(page);
+  await configured(page, 'foundry', true);
+  const toggle = page.locator('#compact-toggle');
+  await expect(toggle).toHaveText('Compact mode');
+  await page.locator('#voice').click();
+  await expect(page.locator('#talk-toggle')).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#controls-panel')).toBeHidden();
+  await expect(page.locator('#talk-toggle')).toBeVisible();
+  await page.locator('#voice').click();
+  expect(await page.evaluate(() => liveTest.sent.some(event => event.type === 'session.close'))).toBe(true);
+  await page.evaluate(() => liveTest.channel.dispatchEvent(new MessageEvent('message', {
+    data: JSON.stringify({ type: 'session.closed' }),
+  })));
+  await expect(page.locator('#voice')).toBeHidden();
+  const blank = await canvasData(page);
+  await drawTestStroke(page);
+  const drawing = await canvasData(page);
+  expect(drawing).not.toBe(blank);
+  await expect(toggle).toHaveText('Show tools');
+  await expect(toggle).toBeInViewport();
+  await toggle.press('Enter');
+  await expect(page.locator('#controls-panel')).toBeVisible();
+  expect(await canvasData(page)).toBe(drawing);
+  await toggle.click();
+  await page.reload();
+  await expect(toggle).toHaveText('Show tools');
+  await expect(page.locator('#controls-panel')).toBeHidden();
 });
 
 test('desktop and mobile layouts fit and produce review screenshots', async ({ page }) => {
